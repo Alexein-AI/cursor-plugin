@@ -29,11 +29,16 @@ AI**, which adds the rule and the hooks as well.
 
 The plugin signs in once, for the memory tools and the hooks together. The first time a session starts, your browser
 opens Alexein's sign-in. Sign in (or create a free account at [memory.alexein.ai](https://memory.alexein.ai)) and
-select **Allow**; nothing is copied or pasted. If the memory tools started before you finished, turn `alexein-ai` off
-and on in Cursor Settings › MCP, or start a new session.
+select **Allow**; nothing is copied or pasted. Until then the `alexein-ai` server offers one tool, `alexein_sign_in`, which opens the
+sign-in again; once you allow it, the memory tools appear by themselves. The same sign-in turns on recall and saving
+your sessions (below), as the sign-in page says; `ALEXEIN_CAPTURE=false` keeps recall and saves no session.
+To keep the memory tools read-only (no `memory_add`), put `"tools_save": false` in `~/.config/alexein/hooks.json`
+(or set `ALEXEIN_TOOLS_SAVE=false`). Cursor finds `node` only where its `PATH`
+reaches it: if `node --version` works in a terminal but not for Cursor, start Cursor from that terminal.
 
 Everything saved can be seen, downloaded and erased in the Alexein app, under **My memory**. To disconnect, remove the
-plugin or server, or disconnect Cursor in Alexein under **AI assistants**.
+plugin, or revoke its key (**Cursor · your computer's name**) under **My memory › Keys**; for the server added by the
+link alone, remove it or disconnect Cursor in Alexein under **AI assistants**.
 
 ## Help
 

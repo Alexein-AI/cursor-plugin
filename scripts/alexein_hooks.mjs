@@ -151,7 +151,7 @@ export const io = {
     child.on("error", (failed) => logError(cfg, `${argv.join(" ")}: ${describe(failed)}`));
     child.unref();
   },
-  keyKind: (cfg) => keyKind(cfg),
+  keyKind: (cfg, timeout) => keyKind(cfg, timeout),
   openBrowser,
 };
 
@@ -182,6 +182,13 @@ function host(id, name, options = {}) {
     client: options.client ?? "",
     editContext: options.editContext ?? "",
     askCatch: options.askCatch ?? true,
+    // Its memory tools are this script's `mcp` server, on the key the hooks use (the plugin's, or the
+    // one `@alexein/cli connect` sets up); elsewhere they sign in through the agent on their own.
+    tools: options.tools ?? false,
+    // Seconds `initialize` waits for a sign-in under way before answering on its own: under the
+    // agent's own MCP start-up timeout (Claude Code 30 s; Codex 10 s; Cursor and Copilot document
+    // none, so Codex's).
+    mcpWait: options.mcpWait ?? 8,
   };
 }
 
@@ -193,6 +200,8 @@ export const HOSTS = Object.fromEntries(
       batch: "cc",
       client: "claude-code",
       editContext: "pre",
+      tools: true,
+      mcpWait: 20,
     }),
     host("copilot", "GitHub Copilot", {
       // Its hooks are given COPILOT_PLUGIN_DATA and its MCP servers PLUGIN_DATA: the same folder.
@@ -200,6 +209,7 @@ export const HOSTS = Object.fromEntries(
       promptContext: false,
       client: "copilot",
       editContext: "post",
+      tools: true,
     }),
     host("cursor", "Cursor", {
       promptContext: false,
@@ -207,8 +217,9 @@ export const HOSTS = Object.fromEntries(
       client: "cursor",
       editContext: "post",
       askCatch: false,
+      tools: true,
     }),
-    host("codex", "Codex", { data: ["PLUGIN_DATA"], client: "codex" }),
+    host("codex", "Codex", { data: ["PLUGIN_DATA"], client: "codex", tools: true }),
     host("gemini", "Gemini CLI"),
     host("antigravity", "Antigravity", { lines: false, client: "antigravity", editContext: "next" }),
   ].map((h) => [h.id, h]),
@@ -216,6 +227,11 @@ export const HOSTS = Object.fromEntries(
 
 /** Where an agent other than Claude Code finds the key when it is not in ALEXEIN_API_KEY: the
  *  settings `npx @alexein/cli connect --key` writes. Claude Code has its plugin options. */
+/** An option as Claude Code hands it on: the memory tools' server gets the options as
+ *  `${user_config.<key>}` in its environment (.mcp.json), and one left unset may come through as that
+ *  text, which is no value. */
+const unset = (value) => (/^\$\{user_config\.[A-Za-z0-9_]+\}$/.test(text(value).trim()) ? "" : value);
+
 export const settingsPath = () => path.join(os.homedir(), ".config", "alexein", "hooks.json");
 
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -231,7 +247,9 @@ const text = (value) => (value === null || value === undefined ? "" : String(val
 /** Python's `str.split()`: the words between any whitespace. */
 const words = (value) => text(value).split(/\s+/).filter(Boolean);
 const squash = (value) => words(value).join(" ");
-const describe = (failed) => `${failed?.name ?? "Error"}: ${failed?.message ?? failed}`;
+const describe = (failed) =>
+  `${failed?.name ?? "Error"}: ${failed?.message ?? failed}` +
+  (failed?.cause?.code ? ` (${failed.cause.code})` : "");
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** Antigravity wraps what the person typed: <USER_REQUEST>...</USER_REQUEST>, then metadata. */
@@ -380,11 +398,12 @@ function cachedKind(data, key) {
  * "personal" for a person's own key, "project:<org>.<project>" for a project's, "service" for the
  * service's secret, "refused" on a 401; null when it could not be asked.
  */
-export async function keyKind(cfg) {
+export async function keyKind(cfg, timeout = KIND_TIMEOUT) {
   const response = await io.fetch(`${cfg.api}/v1/me`, {
     method: "GET",
     headers: { Authorization: `Bearer ${cfg.key}`, "User-Agent": `alexein-${cfg.host.id}/${VERSION}` },
-    signal: AbortSignal.timeout(KIND_TIMEOUT * 1000),
+    redirect: "error",
+    signal: AbortSignal.timeout(timeout * 1000),
   });
   if (response.status === 401) {
     keyRefused(cfg, 401, "");
@@ -407,16 +426,16 @@ export async function keyKind(cfg) {
 
 /** A key not yet known asked about once (`keyKind`), and the answer kept; true when it was asked.
  *  Within the time a hook may take: a failure is retried after KIND_RETRY. */
-export async function checkKey(cfg) {
+export async function checkKey(cfg, { retryAfter = KIND_RETRY, timeout = KIND_TIMEOUT } = {}) {
   if (!cfg.key || cfg.keyKind || cfg.refused || !cfg.apiOk) return false;
   const file = path.join(cfg.data, KINDS);
   const mark = fingerprint(cfg.key);
   const kinds = asObject(readJson(file, {}));
   const entry = asObject(kinds[mark]);
-  if (entry.unknown_at && since(entry.unknown_at) < KIND_RETRY) return false;
+  if (entry.unknown_at && since(entry.unknown_at) < retryAfter) return false;
   let kind;
   try {
-    kind = await io.keyKind(cfg);
+    kind = await io.keyKind(cfg, timeout);
   } catch (failed) {
     logError(cfg, `key check: ${describe(failed)}`);
     kind = null;
@@ -453,17 +472,22 @@ export class Config {
     if (hostId === CLAUDE) {
       // The memory tools' server is handed the options as `${user_config.<key>}` in its
       // environment (.mcp.json); one left unset may come through as that text, which is no value.
-      [key, capture, api] = ["API_KEY", "CAPTURE", "API_URL"]
-        .map((name) => env[`CLAUDE_PLUGIN_OPTION_${name}`])
-        .map((value) => (/^\$\{user_config\.[A-Za-z0-9_]+\}$/.test(text(value).trim()) ? "" : value));
+      [key, capture, api] = ["API_KEY", "CAPTURE", "API_URL"].map((name) => unset(env[`CLAUDE_PLUGIN_OPTION_${name}`]));
     } else {
       const saved = asObject(readJson(settingsPath(), {}));
       key = env.ALEXEIN_API_KEY || saved.api_key;
       capture = env.ALEXEIN_CAPTURE || (saved.capture === null || saved.capture === undefined ? null : String(saved.capture));
       api = env.ALEXEIN_API_URL || saved.api_url;
+      this.savedToolsSave = saved.tools_save === undefined ? null : String(saved.tools_save);
     }
     this.key = text(key).trim();
     this.capture = flag(capture, true);
+    // Whether the memory tools may save (memory_add, memory_feedback): off keeps them read-only, the
+    // choice the agents' own sign-in offered before the tools used this key.
+    this.toolsSave = flag(
+      hostId === CLAUDE ? unset(env.CLAUDE_PLUGIN_OPTION_TOOLS_SAVE) : env.ALEXEIN_TOOLS_SAVE ?? this.savedToolsSave,
+      true,
+    );
     this.configuredApi = text(api).trim().replace(/\/+$/, "");
     this.api = this.configuredApi || DEFAULT_API;
     const named = first(...this.host.data.map((name) => env[name]));
@@ -696,7 +720,7 @@ const PATTERNS = [
   [
     new RegExp(
       String.raw`\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}` +
-        String.raw`|tm_[A-Za-z0-9_\-]{12,}` +
+        String.raw`|(?:tm|ax)_[A-Za-z0-9_\-]{40,}` + // a key is the prefix and 43 characters
         String.raw`|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}` +
         String.raw`|glpat-[A-Za-z0-9_\-]{16,}` +
         String.raw`|xox[abposr]-[A-Za-z0-9\-]{10,}` +
@@ -752,6 +776,7 @@ async function request(cfg, route, body, timeout, idempotency = "") {
     method: "POST",
     headers,
     body: JSON.stringify(body),
+    redirect: "error",
     signal: AbortSignal.timeout(timeout * 1000),
   });
   const raw = await response.text();
@@ -825,36 +850,44 @@ export async function sessionStart(cfg, hook) {
     await sweep(cfg, sessionName(hook));
     if (cfg.online && outboxWaiting(cfg)) spawnSender(cfg);
   }
-  if (cfg.checking && !cfg.paused && cfg.host.lines) return [LINES + "\n" + CHECKING_LINE, ""];
+  if (cfg.checking && !cfg.paused && cfg.host.lines) return [LINES + "\n" + checkingLine(cfg), ""];
   if (!cfg.signedOut || cfg.paused) return [cfg.host.lines ? LINES : "", ""];
   const opened = autoSignIn(cfg, hook);
   if (!cfg.host.lines) return ["", ""];
   let told = "";
   if (opened) {
     told =
-      "Alexein: automatic recall and saving are off until you sign in. Sign in in the" +
+      `Alexein: ${cfg.host.tools ? "the memory tools, automatic recall and saving" : "automatic recall and saving"} are off until you sign in. Sign in in the` +
       ` browser window that just opened; ${signInHow(cfg)} opens it again.`;
   }
   return [LINES + "\n" + offLine(cfg), told];
 }
 
-const CHECKING_LINE =
-  "- Automatic recall is waiting: Alexein could not yet be reached to confirm the plugin's key," +
-  " so nothing is looked up on its own until it is (the memory tools still work). Exchanges are" +
-  " kept on this computer and saved once it is confirmed.";
+/** How the memory tools stand while the hooks cannot use a key: where they run on that key
+ *  (host.tools), they cannot either; elsewhere they sign in on their own. */
+const toolsToo = (cfg, waiting) =>
+  cfg.host.tools ? (waiting ? "the memory tools wait for it too" : "the memory tools need it too") : "the memory tools still work";
+
+function checkingLine(cfg) {
+  return (
+    "- Automatic recall is waiting: Alexein could not yet be reached to confirm the plugin's key," +
+    ` so nothing is looked up on its own until it is (${toolsToo(cfg, true)}). Exchanges are` +
+    " kept on this computer and saved once it is confirmed."
+  );
+}
 
 function offLine(cfg) {
   if (cfg.host.client && !consoleUrl(cfg)) {
     return (
       "- Automatic recall and saving are off: the plugin's hooks have no personal key for" +
-      ` ${cfg.configuredApi || cfg.api} (the memory tools still work). A personal key from` +
+      ` ${cfg.configuredApi || cfg.api} (${toolsToo(cfg, false)}). A personal key from` +
       " that Alexein's My memory › Keys turns it on, or ALEXEIN_CONSOLE_URL set to its app" +
       ` and then ${signInHow(cfg)}.`
     );
   }
   return (
     "- Automatic recall and saving are off: the plugin's hooks are not signed in to Alexein" +
-    " (the memory tools still work). If they ask why memory was not looked up on its own," +
+    ` (${toolsToo(cfg, false)}). If they ask why memory was not looked up on its own,` +
     ` ${signInHow(cfg)} turns it on.`
   );
 }
@@ -1489,7 +1522,8 @@ async function tool(cfg, hook, failed) {
 function fileEntry(target, cwd, failed) {
   if (cwd) {
     const inside = path.relative(path.resolve(cwd), path.resolve(target));
-    if (!inside.startsWith("..") && !path.isAbsolute(inside)) target = inside || ".";
+    const outside = inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside);
+    if (!outside) target = inside || ".";
   }
   return { kind: "file", what: stripSecrets(target).slice(0, 300), failed };
 }
@@ -2287,12 +2321,22 @@ export async function signInHelper(cfg, { opener = null, wait = 0 } = {}) {
 // ---------------------------------------------------------------------------------------------
 // The memory tools over stdio: each JSON-RPC message the agent writes, passed to Alexein's MCP
 // server (`<api>/v1/mcp`, Streamable HTTP) with the key these hooks use, and its answer written
-// back. The key is read again for every message, so a sign-in that finishes while the agent runs
-// is used from the next call. Without one, the first message starts the sign-in where a session
-// start would, and waits a little for it.
+// back. The key is read again for every message. Without a usable one, `initialize` starts the
+// sign-in where a session start would and waits for it a while (host.mcpWait, under the agent's own
+// start-up timeout); if it is not done by then, the server still starts: it answers `initialize`
+// itself and lists one tool that opens the sign-in; once the key is there it tells the agent its
+// tools changed, and from then on every message goes to Alexein. So the agent never marks the server
+// failed for a sign-in that is still under way.
 
 const MCP_TIMEOUT = 60;
-const MCP_SIGN_IN_WAIT = 25; // seconds `initialize` waits for a sign-in under way; agents give up at 30
+const MCP_KIND_TIMEOUT = 10; // seconds to confirm a key here: a tool call may take 60
+const MCP_WATCH = 2; // seconds between looks for a key while there is none
+const MCP_RECHECK = 10; // seconds between asks about a key Alexein could not yet be reached to confirm
+const SIGN_IN_FRESH = 30; // seconds a sign-in counts as under way before its helper holds the lock
+const SAVES = new Set(["memory_add", "memory_feedback"]); // the tools that write
+const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"]; // what Alexein's server speaks
+const SIGN_IN_TOOL = "alexein_sign_in";
+const LIST_CHANGED = JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
 
 function notSignedIn(cfg) {
   if (cfg.projectKey)
@@ -2304,36 +2348,116 @@ function notSignedIn(cfg) {
     return `Alexein refused the signed-in key (it was revoked). ${signInHow(cfg)} signs in again.`;
   if (cfg.refused)
     return `Alexein refused the key set for ${cfg.host.name}. Make a new one under My memory › Keys and set it.`;
-  const reconnect = cfg.host.id === CLAUDE ? ", then reconnect alexein in /mcp" : ", then restart the memory tools";
-  return `Alexein is not signed in for ${cfg.host.name}: finish the sign-in in your browser, or run ${signInHow(cfg)}${reconnect}.`;
+  if (cfg.checking)
+    return "Alexein could not be reached to confirm the key set here; it is asked again with the next call.";
+  return (
+    `Alexein is not signed in for ${cfg.host.name}. Its sign-in opens in the browser; select Allow there,` +
+    ` and the memory tools start at once. ${signInHow(cfg)} opens it again.`
+  );
 }
 
-/** The configuration for this message: the key checked once, and, for `initialize` without one, a
- *  sign-in started and waited for. */
-async function mcpConfig(options, method) {
-  let cfg = new Config(options);
-  if (await checkKey(cfg)) cfg = new Config(options);
-  if (cfg.online || method !== "initialize" || !cfg.signedOut) return cfg;
+/** The configuration for this message, the key confirmed as personal where it is not yet known. */
+async function mcpConfig(options) {
+  const cfg = new Config(options);
+  return (await checkKey(cfg, { retryAfter: MCP_RECHECK, timeout: MCP_KIND_TIMEOUT })) ? new Config(options) : cfg;
+}
+
+/** Whether a sign-in is under way: its helper holds the lock, or it was started a moment ago and the
+ *  helper has not yet taken it. */
+function signingIn(cfg) {
+  const began = asObject(readJson(path.join(cfg.data, SIGN_IN_STATE), {}));
+  return inFlight(cfg) || (since(began.opened_at) < SIGN_IN_FRESH && !began.ended_at);
+}
+
+/** For `initialize` without a key: the sign-in started, and waited for while it is under way, at most
+ *  host.mcpWait seconds. The configuration as it then stands. */
+async function waitForSignIn(options, cfg) {
+  if (!cfg.host.client || !cfg.signedOut) return cfg;
   autoSignIn(cfg, { source: "startup" });
-  const deadline = Date.now() + MCP_SIGN_IN_WAIT * 1000;
-  while (inFlight(cfg) && Date.now() < deadline) {
-    await sleep(500);
+  const deadline = Date.now() + cfg.host.mcpWait * 1000;
+  while (!cfg.online && signingIn(cfg) && Date.now() < deadline) {
+    await sleep(250);
     cfg = new Config(options);
-    if (cfg.online) break;
   }
   return cfg;
 }
 
-function rpcError(id, message, code = -32000) {
-  return JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
+const rpcError = (id, message, code = -32000) => JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
+const rpcResult = (id, result) => JSON.stringify({ jsonrpc: "2.0", id, result });
+
+/** What this server answers itself while it has no key Alexein accepts. */
+function unsigned(cfg, message, session) {
+  const id = isObject(message) && "id" in message ? message.id : undefined;
+  const method = isObject(message) ? text(message.method) : "";
+  const params = isObject(message) ? asObject(message.params) : {};
+  if (id === undefined) return [];
+  session.unsigned = true;
+  const canSignIn = Boolean(cfg.host.client) && cfg.signedOut;
+  if (method === "initialize") {
+    const asked = text(params.protocolVersion);
+    session.version = MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[1];
+    return [
+      rpcResult(id, {
+        protocolVersion: session.version,
+        capabilities: { tools: { listChanged: true } },
+        serverInfo: { name: "alexein", version: VERSION },
+        instructions: notSignedIn(cfg),
+      }),
+    ];
+  }
+  if (method === "tools/list") {
+    const tools = canSignIn
+      ? [
+          {
+            name: SIGN_IN_TOOL,
+            description:
+              "Alexein, this person's memory, is not signed in yet. Call this to open its sign-in in their" +
+              " browser; once they select Allow, the memory tools appear.",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ]
+      : [];
+    return [rpcResult(id, { tools })];
+  }
+  if (method === "tools/call") {
+    const opening = text(params.name) === SIGN_IN_TOOL && canSignIn;
+    return [rpcResult(id, { content: [{ type: "text", text: opening ? signIn(cfg) : notSignedIn(cfg) }], isError: !opening })];
+  }
+  if (method === "ping") return [rpcResult(id, {})];
+  return [rpcError(id, notSignedIn(cfg))];
+}
+
+/** What a response carries, as JSON-RPC lines: its body, or each event of a stream. */
+function messagesOf(response, raw) {
+  if (!(response.headers.get("content-type") || "").includes("text/event-stream")) return [raw.trim()];
+  return raw
+    .split(/\r?\n\r?\n/)
+    .map((event) =>
+      event
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).replace(/^ /, ""))
+        .join("\n")
+        .trim(),
+    )
+    .filter(Boolean);
 }
 
 /** One message to the server and what it answered, as lines to write back. */
 export async function relay(options, message, session) {
   const id = isObject(message) && "id" in message ? message.id : undefined;
-  const method = isObject(message) ? text(message.method) : "";
-  const cfg = await mcpConfig(options, method);
-  if (!cfg.online) return id === undefined ? [] : [rpcError(id, notSignedIn(cfg))];
+  const method = isObject(message) ? text(message.method).replace(/[^\w/.$-]/g, "").slice(0, 80) : "";
+  let cfg = await mcpConfig(options);
+  if (!cfg.online && method === "initialize") cfg = await waitForSignIn(options, cfg);
+  if (!cfg.online) return unsigned(cfg, message, session);
+  const name = text(asObject(asObject(message).params).name);
+  if (!cfg.toolsSave && method === "tools/call" && SAVES.has(name) && id !== undefined) {
+    const said = "Saving is turned off for Alexein's memory tools on this computer; they search and read only.";
+    return [rpcResult(id, { content: [{ type: "text", text: said }], isError: true })];
+  }
+  // Signed in since this server answered on its own: the agent is told its tools changed.
+  const told = session.unsigned && method !== "tools/list" ? [LIST_CHANGED] : [];
+  session.unsigned = false;
   const headers = {
     Authorization: `Bearer ${cfg.key}`,
     "X-Alexein-User": USER,
@@ -2356,44 +2480,59 @@ export async function relay(options, message, session) {
     raw = await response.text();
   } catch (failed) {
     logError(cfg, `mcp ${method}: ${describe(failed)}`);
-    return id === undefined ? [] : [rpcError(id, `Alexein could not be reached: ${describe(failed)}`)];
+    return [...told, ...(id === undefined ? [] : [rpcError(id, `Alexein could not be reached: ${describe(failed)}`)])];
   }
   session.id = response.headers.get("mcp-session-id") || session.id;
-  if (response.status === 202 || !raw.trim()) return [];
-  const sent = (response.headers.get("content-type") || "").includes("text/event-stream")
-    ? raw
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trim())
-        .filter(Boolean)
-    : [raw.trim()];
+  if (response.status === 202 || !raw.trim()) return told;
+  const sent = messagesOf(response, raw);
+  const parsed = sent.map((line) => {
+    try {
+      return JSON.parse(line);
+    } catch {
+      return undefined;
+    }
+  });
   if (!response.ok) {
     if (response.status === 401) keyRefused(cfg, 401, "");
     logError(cfg, `mcp ${method}: HTTP ${response.status}`);
-    if (id === undefined) return [];
-    let said = "";
-    try {
-      said = text(asObject(asObject(JSON.parse(sent[0])).error).message);
-    } catch {
-      said = "";
-    }
-    return [rpcError(id, `Alexein answered HTTP ${response.status}${said ? `: ${said}` : ""}`)];
+    if (id === undefined) return told;
+    const said = text(asObject(asObject(parsed[0]).error).message);
+    return [...told, rpcError(id, `Alexein answered HTTP ${response.status}${said ? `: ${said}` : ""}`)];
   }
-  for (const line of sent) {
-    try {
-      const answer = JSON.parse(line);
-      const version = asObject(asObject(answer).result).protocolVersion;
-      if (method === "initialize" && version) session.version = String(version);
-    } catch {
-      // passed on as it came
-    }
+  if (parsed.some((answer) => !isObject(answer))) {
+    // Not JSON-RPC (a proxy's error page, say): the agent's reader is never handed it.
+    logError(cfg, `mcp ${method}: HTTP ${response.status}, not JSON-RPC`);
+    return [...told, ...(id === undefined ? [] : [rpcError(id, "Alexein's answer could not be read")])];
   }
-  return sent.map((line) => line.replace(/\r?\n/g, " "));
+  const version = asObject(asObject(parsed[0]).result).protocolVersion;
+  if (method === "initialize" && version) session.version = String(version);
+  if (!cfg.toolsSave && method === "tools/list")
+    for (const answer of parsed) {
+      const result = asObject(answer.result);
+      if (Array.isArray(result.tools)) result.tools = result.tools.filter((tool) => !SAVES.has(asObject(tool).name));
+    }
+  return [...told, ...parsed.map((answer) => JSON.stringify(answer))];
 }
 
-/** The stdio server: one message a line in, each answer a line out, until the agent closes it. */
+/** The stdio server: one message a line in, each answer a line out, until the agent closes it.
+ *  While it answers on its own, it looks for a key every MCP_WATCH seconds, and tells the agent
+ *  its tools changed once there is one. */
 async function mcp(options) {
-  const session = { version: "", id: "" };
+  const session = { version: "", id: "", unsigned: false };
+  const write = (line) => process.stdout.write(line + "\n");
+  const watch = setInterval(async () => {
+    if (!session.unsigned) return;
+    try {
+      const cfg = await mcpConfig(options);
+      if (cfg.online && session.unsigned) {
+        session.unsigned = false;
+        write(LIST_CHANGED);
+      }
+    } catch (failed) {
+      logError(null, `mcp watch: ${describe(failed)}`);
+    }
+  }, MCP_WATCH * 1000);
+  watch.unref();
   const running = new Set();
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {
@@ -2402,19 +2541,18 @@ async function mcp(options) {
     try {
       message = JSON.parse(line);
     } catch {
-      process.stdout.write(rpcError(null, "Parse error", -32700) + "\n");
+      write(rpcError(null, "Parse error", -32700));
       continue;
     }
     const work = relay(options, message, session)
-      .then((answers) => {
-        for (const answer of answers) process.stdout.write(answer + "\n");
-      })
+      .then((answers) => answers.forEach(write))
       .catch((failed) => logError(new Config(options), `mcp: ${describe(failed)}`))
       .finally(() => running.delete(work));
     running.add(work);
     // `initialize` is answered before anything after it is passed on.
     if (isObject(message) && message.method === "initialize") await work;
   }
+  clearInterval(watch);
   await Promise.all(running);
 }
 
@@ -2488,8 +2626,10 @@ export function status(cfg) {
     key = "unknown until the next session starts";
   } else if (!shown.key_set) {
     key =
-      "not set. Automatic recall, saving sessions and the memory tools need it signed in:" +
-      ` ${signInHow(cfg)} (or a key in ${where})`;
+      (cfg.host.tools
+        ? "not set. Automatic recall, saving sessions and the memory tools need it signed in:"
+        : "not set. The memory tools still work through their own sign-in; automatic recall" +
+          " and saving sessions need the hooks signed in:") + ` ${signInHow(cfg)} (or a key in ${where})`;
     saving = "off (needs a sign-in or an API key)";
   } else if (refused && bySignIn) {
     key =
