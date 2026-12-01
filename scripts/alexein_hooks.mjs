@@ -2,7 +2,7 @@
 // Alexein's hooks for coding agents, the memory tools' server for them, and the commands behind
 // /alexein:pause, resume, sign-in and status.
 //
-// One file, Node.js 18 or later and nothing else, so installing the plugin is all there is to it.
+// One file, Node.js 20 or later and nothing else, so installing the plugin is all there is to it.
 // Claude Code runs it as `alexein_hooks.mjs <action> [data]`. Every other agent (see HOSTS) runs it
 // as `alexein_hooks.mjs run <host> <action> [data]`, and what that agent sends is turned into the
 // shape Claude Code sends before the same code reads it; the copilot-plugin, cursor-plugin and
