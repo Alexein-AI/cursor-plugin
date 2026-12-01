@@ -720,7 +720,6 @@ const PATTERNS = [
   [
     new RegExp(
       String.raw`\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}` +
-        String.raw`|(?:tm|ax)_[A-Za-z0-9_\-]{40,}` + // a key is the prefix and 43 characters
         String.raw`|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}` +
         String.raw`|glpat-[A-Za-z0-9_\-]{16,}` +
         String.raw`|xox[abposr]-[A-Za-z0-9\-]{10,}` +
@@ -734,6 +733,9 @@ const PATTERNS = [
     ),
     SECRET,
   ],
+  // Alexein's own keys: the prefix and exactly 43 characters, with a capital or a digit among them,
+  // and no key character either side, so names such as ax_row_dendrogram are kept.
+  [/(?<![A-Za-z0-9_-])(?:tm|ax)_(?=[A-Za-z0-9_-]{0,42}[A-Z0-9])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, SECRET],
   // JSON web tokens.
   [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, SECRET],
   // A bearer or basic credential in a header.
