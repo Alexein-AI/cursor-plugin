@@ -5,7 +5,7 @@ answering, and saves new facts as you work, so the next session, and your other 
 
 The plugin adds one MCP server, `alexein-ai`, which reaches Alexein at `https://api.alexein.ai/v1/mcp` with the
 plugin's own sign-in, a rule, `alexein-ai`, that tells the agent when to search and when to save, and hooks that bring
-memory into each session and save it as you work (below). It needs [Node.js](https://nodejs.org) 18 or later on your
+memory into each session and save it as you work (below). It needs [Node.js](https://nodejs.org) 20 or later on your
 `PATH`. The full tool list is at
 [docs.alexein.ai/mcp/tools](https://docs.alexein.ai/mcp/tools).
 
