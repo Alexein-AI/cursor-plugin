@@ -660,7 +660,9 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
             r"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}"
-            r"|(?:tm|ax)_[A-Za-z0-9_\-]{40,}"
+            # An Alexein key: the prefix, then exactly 43 characters, one a capital or a digit.
+            r"|(?<![A-Za-z0-9_\-])(?:tm|ax)_(?=[A-Za-z0-9_\-]{0,42}[A-Z0-9])"
+            r"[A-Za-z0-9_\-]{43}(?![A-Za-z0-9_\-])"
             r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
             r"|glpat-[A-Za-z0-9_\-]{16,}"
             r"|xox[abposr]-[A-Za-z0-9\-]{10,}"
