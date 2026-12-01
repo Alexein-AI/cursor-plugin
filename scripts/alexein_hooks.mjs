@@ -883,7 +883,7 @@ function offLine(cfg) {
     return (
       "- Automatic recall and saving are off: the plugin's hooks have no personal key for" +
       ` ${cfg.configuredApi || cfg.api} (${toolsToo(cfg, false)}). A personal key from` +
-      " that Alexein's My memory › Keys turns it on, or ALEXEIN_CONSOLE_URL set to its app" +
+      " that Alexein's My memory › Personal keys turns it on, or ALEXEIN_CONSOLE_URL set to its app" +
       ` and then ${signInHow(cfg)}.`
     );
   }
@@ -2077,7 +2077,7 @@ export function signIn(cfg) {
     return (
       "Signing in through the browser needs the address of the Alexein app for your API" +
       ` (${cfg.configuredApi || cfg.api}): set ALEXEIN_CONSOLE_URL to it and run this again,` +
-      " or set a personal key from that app's My memory › Keys."
+      " or set a personal key from that app's My memory › Personal keys."
     );
   }
   if (inFlight(cfg)) return "A sign-in is already open in your browser. Finish it there, or wait a few minutes.";
@@ -2344,12 +2344,12 @@ function notSignedIn(cfg) {
   if (cfg.projectKey)
     return (
       `The key set for ${cfg.host.name} is not a personal key, so the memory tools do not use it.` +
-      ` Make a personal key under My memory › Keys, or sign in with ${signInHow(cfg)}.`
+      ` Make a personal key under My memory › Personal keys, or sign in with ${signInHow(cfg)}.`
     );
   if (cfg.refused && cfg.keySource === "sign-in")
     return `Alexein refused the signed-in key (it was revoked). ${signInHow(cfg)} signs in again.`;
   if (cfg.refused)
-    return `Alexein refused the key set for ${cfg.host.name}. Make a new one under My memory › Keys and set it.`;
+    return `Alexein refused the key set for ${cfg.host.name}. Make a new one under My memory › Personal keys and set it.`;
   if (cfg.checking)
     return "Alexein could not be reached to confirm the key set here; it is asked again with the next call.";
   return (
@@ -2616,7 +2616,7 @@ export function status(cfg) {
     key =
       "the key set is not a personal key (a project's key, say), so the hooks do not use" +
       " it: with it, your sessions would be saved to an app user of that project. Make a" +
-      ` personal key under My memory › Keys, or sign in with ${signInHow(cfg)}`;
+      ` personal key under My memory › Personal keys, or sign in with ${signInHow(cfg)}`;
     saving = "off (needs a personal key or a sign-in)";
     shown = { ...shown, key_set: false };
   } else if (shown.key_checking && !kept) {
@@ -2641,7 +2641,7 @@ export function status(cfg) {
   } else if (refused) {
     key =
       `refused (HTTP ${refused.status}) at ${refused.at}: it was revoked or is` +
-      ` not a key Alexein issued. Make a new one under My memory › Keys and set it (${where})`;
+      ` not a key Alexein issued. Make a new one under My memory › Personal keys and set it (${where})`;
     saving = "off until the key is replaced; what waits is kept and sent with the new key";
   } else if (bySignIn) {
     const at = kept ? text(kept.at).slice(0, 10) : "";
