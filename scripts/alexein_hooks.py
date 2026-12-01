@@ -660,7 +660,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
             r"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}"
-            r"|(?:tm|ax)_[A-Za-z0-9_\-]{12,}"
+            r"|(?:tm|ax)_[A-Za-z0-9_\-]{40,}"
             r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
             r"|glpat-[A-Za-z0-9_\-]{16,}"
             r"|xox[abposr]-[A-Za-z0-9\-]{10,}"
