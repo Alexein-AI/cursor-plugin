@@ -1,7 +1,8 @@
 {
   "mcpServers": {
     "alexein-ai": {
-      "url": "https://api.alexein.ai/v1/mcp"
+      "command": "node",
+      "args": ["${CURSOR_PLUGIN_ROOT}/scripts/alexein_hooks.mjs", "run", "cursor", "mcp"]
     }
   }
 }
