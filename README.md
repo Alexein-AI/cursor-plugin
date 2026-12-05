@@ -62,15 +62,12 @@ to an app user of that project. With a self-hosted `ALEXEIN_API_URL`, the sign-i
 Signed in, or with a key:
 
 - **Recall.** The first message of each session is looked up in your memory and the best matches are added as
-  context, with the first tool the agent runs (Cursor's prompt hook can't add context). One search per session.
+  context, with the first tool the agent runs (Cursor's prompt hook can't add context). A later message that turns to a new topic is looked up too, with the next tool result. Each adds only what bears on what was asked, at most about 600 tokens, waits at most 2.5 seconds, and counts as one retrieval on your plan.
 - **Saving sessions.** What you ask and the agent's final replies are saved to your memory, with the names of files
   changed and commands run (never their contents or output), five exchanges at a time. Anything that looks like a
   password, key or token is removed first. `ALEXEIN_CAPTURE=false` keeps recall and saves nothing.
 
-Three behaviours are off unless their environment variable is `1`, while they are measured: with
-`ALEXEIN_RECALL_EVERY_PROMPT` a later message on a new topic is looked up too; with `ALEXEIN_RECALL_BEFORE_EDIT`
-the first edit of a file brings what memory holds about it (the search names the file and up to six names from the edit, never the file's contents) with that edit's result (Cursor's before-tool hook can't add context); `ALEXEIN_ASK_CATCH` has no effect in Cursor: its stop hook can only send the agent on with a message in your name. Each adds only what bears on what was asked, at most
-about 600 tokens, and each lookup waits at most 2.5 seconds. `ALEXEIN_SIGN_IN=0` keeps the sign-in from opening on its own.
+`ALEXEIN_RECALL_EVERY_PROMPT=0` turns off the lookup of later messages; `ALEXEIN_ASK_CATCH` has no effect in Cursor: its stop hook can only send the agent on with a message in your name. With `ALEXEIN_RECALL_BEFORE_EDIT=1`, the first edit of a file also brings what memory holds about it (the search names the file and up to six names from the edit, never the file's contents) with that edit's result (Cursor's before-tool hook can't add context). `ALEXEIN_SIGN_IN=0` keeps the sign-in from opening on its own.
 
 `node <plugin>/scripts/alexein_hooks.mjs run cursor pause` (or `resume`, `status`) turns this off and on; the memory
 tools keep working while paused. The hooks and the memory tools' server are the same script as the Claude Code
