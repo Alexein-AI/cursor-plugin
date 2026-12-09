@@ -47,7 +47,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "0.3.5";
+export const VERSION = "0.3.6";
 export const DEFAULT_API = "https://api.alexein.ai";
 // A personal key reaches its member's own memory under this app user name (the console's
 // "X-Alexein-User: me").
@@ -2342,9 +2342,9 @@ export function deviceName() {
 }
 
 /** Text from elsewhere as one line to show: no control characters, at most `most` characters. */
-function printable(value, most) {
-  // eslint-disable-next-line no-control-regex
-  return squash(text(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, "")).slice(0, most).trim();
+export function printable(value, most) {
+  // Controls and format characters (direction marks, zero-width ones), which could make a name read as another.
+  return squash(text(value).replace(/[\p{Cc}\p{Cf}]/gu, "")).slice(0, most).trim();
 }
 
 /** The account a sign-in reached, as the console named it: the person's email (or name), and the
