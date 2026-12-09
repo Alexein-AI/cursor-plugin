@@ -47,7 +47,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "0.3.4";
+export const VERSION = "0.3.5";
 export const DEFAULT_API = "https://api.alexein.ai";
 // A personal key reaches its member's own memory under this app user name (the console's
 // "X-Alexein-User: me").
@@ -193,12 +193,16 @@ export const io = {
  * before-tool hooks cannot add context), "next" at the next model call (Antigravity's
  * PreInvocation). `askCatch`: a reply can be sent back without the agent taking it as the person's
  * words; Cursor submits it as their next message, which would be saved as theirs, so
- * ALEXEIN_ASK_CATCH is ignored there.
+ * ALEXEIN_ASK_CATCH is ignored there. `commands`: what its own commands for this script's begin
+ * with (`/alexein:` of `/alexein:status`); without them, the script is named as a shell runs it.
+ * `away`: its person talks to it from elsewhere, so no browser is opened where it runs (`nearby`).
  */
 function host(id, name, options = {}) {
   return {
     id,
     name,
+    commands: options.commands ?? "",
+    away: options.away ?? false,
     data: options.data ?? [],
     promptContext: options.promptContext ?? true,
     lines: options.lines ?? true,
@@ -222,6 +226,7 @@ export const CLAUDE = "claude-code";
 export const HOSTS = Object.fromEntries(
   [
     host(CLAUDE, "Claude Code", {
+      commands: "/alexein:",
       data: ["CLAUDE_PLUGIN_DATA"],
       batch: "cc",
       client: "claude-code",
@@ -250,12 +255,15 @@ export const HOSTS = Object.fromEntries(
     host("codex", "Codex", { client: "codex", tools: true }),
     host("gemini", "Gemini CLI"),
     host("antigravity", "Antigravity", { lines: false, client: "antigravity", editContext: "next" }),
-    host("opencode", "OpenCode", { client: "opencode", editContext: "pre", tools: true }),
-    host("openclaw", "OpenClaw", { client: "openclaw", tools: true }),
+    host("opencode", "OpenCode", { commands: "/alexein-", client: "opencode", editContext: "pre", tools: true }),
+    // OpenClaw's Gateway is reached from chat apps, often as a launchd or systemd service: whoever sends
+    // /alexein sign-in may be nowhere near the computer it runs on.
+    host("openclaw", "OpenClaw", { commands: "/alexein ", away: true, client: "openclaw", tools: true }),
     // Grok Build runs this plugin's hooks/hooks.json, .mcp.json and skills (`hostOf`). Its session start
     // and prompt hooks add nothing to the model's input; its before- and after-tool hooks and its stop
     // do. Its hooks are given GROK_PLUGIN_DATA; the memory tools and the skills name it as their argument.
     host("grok", "Grok Build", {
+      commands: "/alexein:",
       data: ["GROK_PLUGIN_DATA"],
       promptContext: false,
       startContext: false,
@@ -445,7 +453,7 @@ export function signedIn(data) {
   const key = text(kept.key).trim();
   const api = text(kept.api_url).replace(/\/+$/, "");
   if (!key || !usableApi(api)) return null;
-  return { key, api_url: api, at: text(kept.at) };
+  return { key, api_url: api, at: text(kept.at), account: accountOf(kept) };
 }
 
 function cachedKind(data, key) {
@@ -1596,8 +1604,7 @@ async function tool(cfg, hook, failed) {
     entries = target ? [fileEntry(target, cwd, failed)] : [];
   } else if (PATCH_TOOLS.has(name)) {
     const patch = text(first(given.input, given.patch, given.command));
-    const found = [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1]);
-    entries = [...new Set(found)].map((target) => fileEntry(target.trim(), cwd, failed));
+    entries = patchFiles(patch).map((target) => fileEntry(target, cwd, failed));
   } else if (SHELL_TOOLS.has(name)) {
     let givenCommand = first(...COMMAND_KEYS.map((k) => given[k])) ?? "";
     if (Array.isArray(givenCommand)) givenCommand = givenCommand.map(String).join(" ");
@@ -1611,9 +1618,33 @@ async function tool(cfg, hook, failed) {
   return pending;
 }
 
+/** The files a patch writes, as OpenCode's apply_patch reads one (packages/util/src/patch.ts), and
+ *  Codex's: a header on its line trimmed, but within an update's lines only at the line's start; an
+ *  update's `*** Move to:`, at the start of the line after it, names the file written. */
+export function patchFiles(patch) {
+  const files = [];
+  const lines = text(patch).split(/\r?\n/);
+  let hunk = "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = hunk === "Update" ? lines[i].trimEnd() : lines[i].trim();
+    const header = /^\*\*\* (Add|Update|Delete) File: (.*)$/.exec(line);
+    if (!header) continue;
+    hunk = header[1];
+    let file = header[2].trim();
+    if (hunk === "Update") {
+      let next = i + 1;
+      while (lines[next]?.trimEnd() === "*** End of File") next++;
+      const moved = /^\*\*\* Move to: (.*)$/.exec(lines[next]?.trimEnd() ?? "");
+      if (moved?.[1].trim()) file = moved[1].trim();
+    }
+    if (file) files.push(file);
+  }
+  return [...new Set(files)];
+}
+
 function fileEntry(target, cwd, failed) {
   if (cwd) {
-    const inside = path.relative(path.resolve(cwd), path.resolve(target));
+    const inside = path.relative(path.resolve(cwd), path.resolve(cwd, target));
     const outside = inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside);
     if (!outside) target = inside || ".";
   }
@@ -2071,14 +2102,18 @@ const EXCHANGE_TIMEOUT = 30;
 const SIGN_IN_STATE = "sign-in.json";
 /** The console's out-of-band address: the card shows the code, for the person to paste here. */
 export const PASTE_URI = "urn:ietf:wg:oauth:2.0:oob";
-const PASTE_WAIT = 10 * 60; // as long as the console's code to paste lasts
+// The address printed is kept this long: time to sign in or make an account, select Allow, and give
+// back the code, which the console keeps 10 minutes from Allow.
+const PASTE_WAIT = 30 * 60;
 const PASTE_STATE = "sign-in-paste.json";
 
-/** How a person runs one of this script's commands in an agent with no slash command for it. */
-const commandHow = (cfg, action) => `\`node "${SCRIPT}" run ${cfg.host.id} ${action}\``;
-const signInHow = (cfg) => (cfg.host.id === CLAUDE ? "/alexein:sign-in" : commandHow(cfg, "sign-in"));
-const statusHow = (cfg) => (cfg.host.id === CLAUDE ? "/alexein:status" : commandHow(cfg, "status"));
-const resumeHow = (cfg) => (cfg.host.id === CLAUDE ? "/alexein:resume" : commandHow(cfg, "resume"));
+/** How a person runs one of this script's commands: the agent's own command for it, or else the
+ *  script in a shell, on this folder, which the shell's environment may not name. */
+const shellHow = (cfg, action) => `node "${SCRIPT}" run ${cfg.host.id} ${action} "${cfg.data}"`;
+const commandHow = (cfg, action) => (cfg.host.commands ? cfg.host.commands + action : `\`${shellHow(cfg, action)}\``);
+const signInHow = (cfg) => commandHow(cfg, "sign-in");
+const statusHow = (cfg) => commandHow(cfg, "status");
+const resumeHow = (cfg) => commandHow(cfg, "resume");
 
 /** ALEXEIN_CONSOLE_URL, else the console beside the API: memory.alexein.ai beside the hosted API, a
  *  local console beside a local API. "" for any other API (self-hosted: its console is not known,
@@ -2099,6 +2134,10 @@ export function consoleUrl(cfg) {
   }
   return usableApi(named) ? named : "";
 }
+
+/** Whether a browser opened here is seen: by a person at this session (`attended`), in an agent
+ *  not reached from elsewhere (host.away). */
+const nearby = (cfg) => !cfg.host.away && attended(cfg.env);
 
 /** Whether a person is at this session to see a browser open: not `claude -p` or the SDK, not CI,
  *  not over SSH, and on Linux only with a display. */
@@ -2129,7 +2168,7 @@ function inFlight(cfg) {
 export function autoSignIn(cfg, hook) {
   if (!cfg.host.client || !cfg.signedOut || cfg.paused) return false;
   if (![null, undefined, "", "startup"].includes(hook.source)) return false;
-  if (!flag(cfg.env.ALEXEIN_SIGN_IN, true) || !attended(cfg.env)) return false;
+  if (!flag(cfg.env.ALEXEIN_SIGN_IN, true) || !nearby(cfg)) return false;
   if (!consoleUrl(cfg)) return false;
   const last = asObject(readJson(path.join(cfg.data, SIGN_IN_STATE), {}));
   if (last.result === "cancelled") return false; // they said no: only /alexein:sign-in opens it again
@@ -2175,7 +2214,7 @@ export function signIn(cfg) {
     );
   }
   if (inFlight(cfg)) return "A sign-in is already open in your browser. Finish it there, or wait a few minutes.";
-  if (!attended(cfg.env)) return signInElsewhere(cfg, console_);
+  if (!nearby(cfg)) return signInElsewhere(cfg, console_);
   fs.mkdirSync(cfg.data, { recursive: true, mode: 0o700 });
   const before = readJson(path.join(cfg.data, SIGN_IN_STATE), {});
   const tries = isObject(before) ? Number(before.auto_tries || 0) : 0;
@@ -2199,7 +2238,7 @@ const codeHow = (cfg) =>
     ? "`/alexein code <the code>`"
     : cfg.host.id === CLAUDE
       ? `\`echo <the code> | node "${SCRIPT}" sign-in-code "${cfg.data}"\``
-      : `\`echo <the code> | ${commandHow(cfg, "sign-in-code").slice(1)}`;
+      : `\`echo <the code> | ${shellHow(cfg, "sign-in-code")}\``;
 
 /** The sign-in where no browser can open here (a server, SSH, CI): the address, to open in a browser
  *  on any computer, and the console's code pasted back (`signInCode`). The verifier stays here, in
@@ -2209,6 +2248,7 @@ function signInElsewhere(cfg, console_) {
   const challenge = b64(createHash("sha256").update(verifier, "ascii").digest());
   const state = b64(randomBytes(16));
   const expires = new Date(Date.now() + PASTE_WAIT * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const replaced = since(asObject(readJson(path.join(cfg.data, PASTE_STATE), {})).expires_at) < 0;
   writeJson(path.join(cfg.data, PASTE_STATE), { console: console_, verifier, expires_at: expires });
   const before = asObject(readJson(path.join(cfg.data, SIGN_IN_STATE), {}));
   writeJson(path.join(cfg.data, SIGN_IN_STATE), {
@@ -2219,9 +2259,12 @@ function signInElsewhere(cfg, console_) {
   });
   const url = authorizeUrl(console_, PASTE_URI, challenge, state, cfg.host.client);
   return (
-    `No browser can open here. To sign in ${cfg.host.name} to Alexein, open this address in a browser` +
+    (cfg.host.away ? "" : "No browser can open here. ") +
+    `To sign in ${cfg.host.name} to Alexein, open this address in a browser` +
     ` on any computer, sign in there and select Allow:\n\n${url}\n\nThe page then shows a code: give it` +
-    ` back with ${codeHow(cfg)} within 10 minutes. Only you should open this address.`
+    ` back with ${codeHow(cfg)} within 10 minutes of selecting Allow, and at most 30 minutes from now.` +
+    " Only you should open this address." +
+    (replaced ? " It replaces the one given before: a code from that one no longer works." : "")
   );
 }
 
@@ -2254,7 +2297,11 @@ export async function signInCode(cfg, given) {
     }
     drop(path.join(cfg.data, PASTE_STATE));
     outcome.result = "signed in";
-    return `Signed in to Alexein. Recall and saving start with the next message. ${statusHow(cfg)} shows it.`;
+    const account = accountOf(granted);
+    return (
+      `Signed in to Alexein${account ? ` as ${account}` : ""}. Recall and saving start with the next message.` +
+      ` ${statusHow(cfg)} shows it.`
+    );
   } catch (failed) {
     outcome.result = "failed";
     outcome.detail = text(failed?.message ?? failed).slice(0, 200);
@@ -2291,9 +2338,21 @@ export function deviceName() {
     }
   }
   named = named || process.env.COMPUTERNAME || os.hostname();
+  return printable(named, 40) || "this computer";
+}
+
+/** Text from elsewhere as one line to show: no control characters, at most `most` characters. */
+function printable(value, most) {
   // eslint-disable-next-line no-control-regex
-  const clean = squash(named.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")).slice(0, 40).trim();
-  return clean || "this computer";
+  return squash(text(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, "")).slice(0, most).trim();
+}
+
+/** The account a sign-in reached, as the console named it: the person's email (or name), and the
+ *  organisation whose personal memory it is; "" when it named neither. */
+export function accountOf(kept) {
+  const who = text(kept.email || kept.name);
+  const org = text(kept.org_name);
+  return who && org ? `${who} (${org})` : who || org;
 }
 
 export function authorizeUrl(console_, redirectUri, challenge, state, client) {
@@ -2342,7 +2401,10 @@ async function exchangeCode(console_, code, verifier, redirectUri, client) {
   const key = text(answer.key).trim();
   const api = text(answer.api_url).replace(/\/+$/, "");
   if (!key || !usableApi(api)) throw new Error("the console's answer has no usable key or API address");
-  return { key, api_url: api };
+  const who = Object.entries({ email: answer.email, name: answer.name, org_name: answer.org_name })
+    .map(([field, value]) => [field, printable(value, 120)])
+    .filter(([, value]) => value);
+  return { key, api_url: api, ...Object.fromEntries(who) };
 }
 
 /** A key this computer could not keep, revoked at once (the console's revoke route). */
@@ -2525,6 +2587,8 @@ function notSignedIn(cfg) {
     return `Alexein refused the key set for ${cfg.host.name}. Make a new one under My memory › Personal keys and set it.`;
   if (cfg.checking)
     return "Alexein could not be reached to confirm the key set here; it is asked again with the next call.";
+  if (cfg.host.away)
+    return `Alexein is not signed in for ${cfg.host.name}. ${signInHow(cfg)} gives the address to sign in.`;
   return (
     `Alexein is not signed in for ${cfg.host.name}. Its sign-in opens in the browser; select Allow there,` +
     ` and the memory tools start at once. ${signInHow(cfg)} opens it again.`
@@ -2818,7 +2882,8 @@ export function status(cfg) {
     saving = "off until the key is replaced; what waits is kept and sent with the new key";
   } else if (bySignIn) {
     const at = kept ? text(kept.at).slice(0, 10) : "";
-    key = at ? `signed in (${at})` : "signed in";
+    if (kept?.account) key = `signed in as ${kept.account}` + (at ? ` on ${at}` : "");
+    else key = at ? `signed in (${at})` : "signed in";
   } else {
     key = "set";
   }
@@ -2907,7 +2972,8 @@ export async function main(argv, { input = hookInput, print = (line) => process.
     }
     hostId = hostOf(hostId, process.env);
     action = rest[0] ?? "";
-    const data = rest[1] ?? null;
+    // A folder its agent did not fill in (`${CLAUDE_PLUGIN_DATA}` where the variable is unknown) is none.
+    const data = rest[1] && !rest[1].includes("${") ? rest[1] : null;
     if (!Object.hasOwn(HOSTS, hostId) || !(HOOKS.has(action) || COMMANDS.has(action))) return 0;
     const options = { data, host: hostId };
     if (action === "mcp") {
@@ -2954,7 +3020,7 @@ export async function main(argv, { input = hookInput, print = (line) => process.
       }
     } else if (action === "reply") {
       await reply(cfg, hook);
-    } else if (action === "stop" && cfg.host.id === "grok" && hook.stop_reason !== "end_turn") {
+    } else if (action === "stop" && cfg.host.id === "grok" && hook.stop_reason && hook.stop_reason !== "end_turn") {
       // The stop Grok Build adds as the session ends, after its SessionEnd sent what was left: no turn.
     } else if (action === "stop") {
       context = await askCatch(cfg, hook);
@@ -2975,7 +3041,8 @@ export async function main(argv, { input = hookInput, print = (line) => process.
     if (hostId === "cursor" && action === "prompt") print(JSON.stringify({ continue: true }));
     if (SAID.has(action)) {
       // Said to the person, who asked for it; Codex's sandbox, say, keeps its shell out of the folder.
-      print(`Alexein could not ${action === "status" ? "read its state" : action}: ${describe(failed)}`);
+      const what = { status: "read its state", "sign-in-code": "finish the sign-in" }[action] ?? action;
+      print(`Alexein could not ${what}: ${describe(failed)}`);
       return 1;
     }
   }
