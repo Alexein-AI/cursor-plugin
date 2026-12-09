@@ -5,8 +5,10 @@
 // One file, Node.js 20 or later and nothing else, so installing the plugin is all there is to it.
 // Claude Code runs it as `alexein_hooks.mjs <action> [data]`. Every other agent (see HOSTS) runs it
 // as `alexein_hooks.mjs run <host> <action> [data]`, and what that agent sends is turned into the
-// shape Claude Code sends before the same code reads it; the copilot-plugin, cursor-plugin and
-// antigravity-plugin repos and `@alexein/cli` carry a copy of this file.
+// shape Claude Code sends before the same code reads it; the copilot-plugin, cursor-plugin,
+// antigravity-plugin, opencode-plugin and openclaw-plugin repos and `@alexein/cli` carry a copy of
+// this file. OpenCode and OpenClaw have no command hooks: their plugins run it from their own
+// in-process hooks, sending Claude Code's fields and reading `{ additionalContext }` back.
 //
 //     session-start   prints how Alexein is used and, signed in, what memory always holds about the
 //                     person (its profile); sends what earlier sessions left unsent
@@ -42,7 +44,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "0.3.2";
+export const VERSION = "0.3.3";
 export const DEFAULT_API = "https://api.alexein.ai";
 // A personal key reaches its member's own memory under this app user name (the console's
 // "X-Alexein-User: me").
@@ -237,6 +239,8 @@ export const HOSTS = Object.fromEntries(
     host("codex", "Codex", { data: ["PLUGIN_DATA"], client: "codex", tools: true }),
     host("gemini", "Gemini CLI"),
     host("antigravity", "Antigravity", { lines: false, client: "antigravity", editContext: "next" }),
+    host("opencode", "OpenCode", { client: "opencode", tools: true }),
+    host("openclaw", "OpenClaw", { client: "openclaw", tools: true }),
   ].map((h) => [h.id, h]),
 );
 
@@ -336,7 +340,7 @@ export function render(h, action, context) {
     return context ? JSON.stringify({ additional_context: context }) : "";
   }
   if (!context) return "";
-  if (h.id === "copilot") return JSON.stringify({ additionalContext: context });
+  if (["copilot", "opencode", "openclaw"].includes(h.id)) return JSON.stringify({ additionalContext: context });
   if (h.id === "antigravity")
     return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: context } }] });
   if (h.id === "gemini") {
