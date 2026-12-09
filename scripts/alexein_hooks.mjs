@@ -16,7 +16,8 @@
 //     prompt          on a session's first prompt, one search of the person's memory, given as context;
 //                     unless ALEXEIN_RECALL_EVERY_PROMPT=0, again on a later prompt with a new topic
 //     pre-tool        with ALEXEIN_RECALL_BEFORE_EDIT=1, before a file's first edit in a session, what
-//                     memory holds about that file, given as context beside the edit's result
+//                     memory holds about that file, given as context beside the edit's result (in
+//                     OpenCode, as the reason its plugin holds that edit back once)
 //     tool            notes a file changed or a command run (never its contents or its output)
 //     reply           keeps the agent's reply for the stop after it (Cursor's afterAgentResponse)
 //     stop            records the exchange just finished; every BATCH exchanges, sends them. Unless
@@ -186,11 +187,12 @@ export const io = {
  * the plugin carries the lines (Cursor, Antigravity). `data`: the variables naming the plugin's
  * data directory, first set wins. `client`: what the console's sign-in calls this agent (C1); none,
  * no browser sign-in. `editContext`: where what memory holds about a file goes before its first
- * edit - "pre" with the edit's own result (Claude Code's PreToolUse), "post" with the result of the
- * edit (Cursor, Copilot: their before-tool hooks cannot add context), "next" at the next model call
- * (Antigravity's PreInvocation). `askCatch`: a reply can be sent back without the agent taking it
- * as the person's words; Cursor submits it as their next message, which would be saved as theirs,
- * so ALEXEIN_ASK_CATCH is ignored there.
+ * edit - "pre" with the edit's own result (Claude Code's PreToolUse; OpenCode's plugin holds the
+ * edit back once with it instead), "post" with the result of the edit (Cursor, Copilot: their
+ * before-tool hooks cannot add context), "next" at the next model call (Antigravity's
+ * PreInvocation). `askCatch`: a reply can be sent back without the agent taking it as the person's
+ * words; Cursor submits it as their next message, which would be saved as theirs, so
+ * ALEXEIN_ASK_CATCH is ignored there.
  */
 function host(id, name, options = {}) {
   return {
@@ -247,7 +249,7 @@ export const HOSTS = Object.fromEntries(
     host("codex", "Codex", { client: "codex", tools: true }),
     host("gemini", "Gemini CLI"),
     host("antigravity", "Antigravity", { lines: false, client: "antigravity", editContext: "next" }),
-    host("opencode", "OpenCode", { client: "opencode", tools: true }),
+    host("opencode", "OpenCode", { client: "opencode", editContext: "pre", tools: true }),
     host("openclaw", "OpenClaw", { client: "openclaw", tools: true }),
     // Grok Build runs this plugin's hooks/hooks.json, .mcp.json and skills (`hostOf`). Its session start
     // and prompt hooks add nothing to the model's input; its before- and after-tool hooks and its stop
