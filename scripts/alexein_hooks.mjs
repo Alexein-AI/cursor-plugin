@@ -28,7 +28,8 @@
 //                     Alexein's with the key the sign-in kept: one sign-in for the tools and the hooks
 //     send            the detached sender the hooks start
 //     sign-in         the browser sign-in that keeps a personal key for these hooks (sign-in-helper
-//                     is the detached process that waits for it)
+//                     is the detached process that waits for it); where no browser can open here, the
+//                     address to open elsewhere, and sign-in-code takes the code the console shows
 //     pause | resume | status
 //
 // Every hook fails closed and silent: whatever goes wrong is written to `errors.log` in the
@@ -2068,6 +2069,10 @@ const SIGN_IN_EVERY = 86400; // opened by itself at most once a day,
 export const SIGN_IN_TRIES = 3; // left unanswered this many times, or Cancel once, and never again by itself
 const EXCHANGE_TIMEOUT = 30;
 const SIGN_IN_STATE = "sign-in.json";
+/** The console's out-of-band address: the card shows the code, for the person to paste here. */
+export const PASTE_URI = "urn:ietf:wg:oauth:2.0:oob";
+const PASTE_WAIT = 10 * 60; // as long as the console's code to paste lasts
+const PASTE_STATE = "sign-in-paste.json";
 
 /** How a person runs one of this script's commands in an agent with no slash command for it. */
 const commandHow = (cfg, action) => `\`node "${SCRIPT}" run ${cfg.host.id} ${action}\``;
@@ -2170,6 +2175,7 @@ export function signIn(cfg) {
     );
   }
   if (inFlight(cfg)) return "A sign-in is already open in your browser. Finish it there, or wait a few minutes.";
+  if (!attended(cfg.env)) return signInElsewhere(cfg, console_);
   fs.mkdirSync(cfg.data, { recursive: true, mode: 0o700 });
   const before = readJson(path.join(cfg.data, SIGN_IN_STATE), {});
   const tries = isObject(before) ? Number(before.auto_tries || 0) : 0;
@@ -2185,6 +2191,84 @@ export function signIn(cfg) {
     " recall and saving start with the next message, no restart needed." +
     ` ${statusHow(cfg)} shows whether it worked.`
   );
+}
+
+/** How a person hands this script the code the console showed them. */
+const codeHow = (cfg) =>
+  cfg.host.id === "openclaw"
+    ? "`/alexein code <the code>`"
+    : cfg.host.id === CLAUDE
+      ? `\`echo <the code> | node "${SCRIPT}" sign-in-code "${cfg.data}"\``
+      : `\`echo <the code> | ${commandHow(cfg, "sign-in-code").slice(1)}`;
+
+/** The sign-in where no browser can open here (a server, SSH, CI): the address, to open in a browser
+ *  on any computer, and the console's code pasted back (`signInCode`). The verifier stays here, in
+ *  PASTE_STATE (0600), until the code is exchanged or PASTE_WAIT has passed. */
+function signInElsewhere(cfg, console_) {
+  const verifier = b64(randomBytes(32));
+  const challenge = b64(createHash("sha256").update(verifier, "ascii").digest());
+  const state = b64(randomBytes(16));
+  const expires = new Date(Date.now() + PASTE_WAIT * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  writeJson(path.join(cfg.data, PASTE_STATE), { console: console_, verifier, expires_at: expires });
+  const before = asObject(readJson(path.join(cfg.data, SIGN_IN_STATE), {}));
+  writeJson(path.join(cfg.data, SIGN_IN_STATE), {
+    opened_at: now(),
+    by: "asked, to paste",
+    console: console_,
+    auto_tries: Number(before.auto_tries || 0),
+  });
+  const url = authorizeUrl(console_, PASTE_URI, challenge, state, cfg.host.client);
+  return (
+    `No browser can open here. To sign in ${cfg.host.name} to Alexein, open this address in a browser` +
+    ` on any computer, sign in there and select Allow:\n\n${url}\n\nThe page then shows a code: give it` +
+    ` back with ${codeHow(cfg)} within 10 minutes. Only you should open this address.`
+  );
+}
+
+/** The code the console showed for the sign-in `signInElsewhere` began, exchanged with its verifier
+ *  for a key kept as the browser sign-in keeps one. A code that is refused leaves the sign-in open
+ *  until it expires, so a mistyped one can be given again. */
+export async function signInCode(cfg, given) {
+  if (!cfg.host.client)
+    return `Signing in through the browser is not available in ${cfg.host.name}; set ALEXEIN_API_KEY.`;
+  const code = text(given).trim();
+  const pending = asObject(readJson(path.join(cfg.data, PASTE_STATE), {}));
+  if (!pending.verifier || since(pending.expires_at) >= 0) {
+    drop(path.join(cfg.data, PASTE_STATE));
+    return `No sign-in is waiting for a code. Start one with ${signInHow(cfg)}.`;
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return "That is not the code the sign-in page shows: it is 43 letters, digits, - and _.";
+  const console_ = usableApi(text(pending.console)) ? text(pending.console) : "";
+  if (!console_) return "The sign-in's console address is not usable. Start again with " + signInHow(cfg) + ".";
+  const release = tryLock(path.join(cfg.data, "sign-in.lock"));
+  if (!release) return "A sign-in is already under way. Wait a moment and try again.";
+  const began = asObject(readJson(path.join(cfg.data, SIGN_IN_STATE), {}));
+  const outcome = {};
+  try {
+    const granted = await exchangeCode(console_, code, pending.verifier, PASTE_URI, cfg.host.client);
+    try {
+      writeJson(path.join(cfg.data, SIGNED_IN), { ...granted, client: cfg.host.client, console: console_, at: now() });
+    } catch {
+      await giveBack(console_, granted.key);
+      throw new Error("the key could not be kept on this computer");
+    }
+    drop(path.join(cfg.data, PASTE_STATE));
+    outcome.result = "signed in";
+    return `Signed in to Alexein. Recall and saving start with the next message. ${statusHow(cfg)} shows it.`;
+  } catch (failed) {
+    outcome.result = "failed";
+    outcome.detail = text(failed?.message ?? failed).slice(0, 200);
+    return `Alexein did not accept the code (${outcome.detail}). Give it again, or start again with ${signInHow(cfg)}.`;
+  } finally {
+    writeJson(path.join(cfg.data, SIGN_IN_STATE), { ...began, ...outcome, ended_at: now() });
+    release();
+  }
+}
+
+/** The code given to `sign-in-code`: stdin's JSON `{"code"}`, as a plugin sends it, or its text. */
+function pastedCode(raw) {
+  const parsed = parseHook(raw);
+  return typeof parsed.code === "string" ? parsed.code : text(raw).split("\n")[0];
 }
 
 /** A command of this script, detached as the sender is (`spawnSender`). */
@@ -2796,8 +2880,17 @@ function parseHook(raw) {
 }
 
 export const HOOKS = new Set(["session-start", "prompt", "pre-tool", "tool", "tool-failed", "reply", "stop", "flush"]);
-export const COMMANDS = new Set(["send", "pause", "resume", "status", "sign-in", "sign-in-helper", "mcp"]);
-const SAID = new Set(["pause", "resume", "status", "sign-in"]);
+export const COMMANDS = new Set([
+  "send",
+  "pause",
+  "resume",
+  "status",
+  "sign-in",
+  "sign-in-helper",
+  "sign-in-code",
+  "mcp",
+]);
+const SAID = new Set(["pause", "resume", "status", "sign-in", "sign-in-code"]);
 
 /** `<action> [data]` for Claude Code; `run <host> <action> [data]` for any other agent. What it
  *  prints goes to `print`, stdout by default; a hook reads its JSON from `input`, stdin by default.
@@ -2827,6 +2920,7 @@ export async function main(argv, { input = hookInput, print = (line) => process.
     if (COMMANDS.has(action)) {
       if (action === "send") await send(cfg);
       else if (action === "sign-in-helper") await signInHelper(cfg);
+      else if (action === "sign-in-code") print(await signInCode(cfg, pastedCode(await input())));
       else print({ pause, resume, status, "sign-in": signIn }[action](cfg));
       return 0;
     }
