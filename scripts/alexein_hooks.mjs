@@ -3,8 +3,9 @@
 // /alexein:pause, resume, sign-in and status.
 //
 // One file, Node.js 20 or later and nothing else, so installing the plugin is all there is to it.
-// Claude Code runs it as `alexein_hooks.mjs <action> [data]`. Every other agent (see HOSTS) runs it
-// as `alexein_hooks.mjs run <host> <action> [data]`, and what that agent sends is turned into the
+// Claude Code runs it as `alexein_hooks.mjs <action> [data]`, and so does Grok Build, which runs Claude
+// Code plugins as they are (`hostOf`). Every other agent (see HOSTS) runs it as
+// `alexein_hooks.mjs run <host> <action> [data]`, and what that agent sends is turned into the
 // shape Claude Code sends before the same code reads it; the copilot-plugin, cursor-plugin,
 // antigravity-plugin, opencode-plugin and openclaw-plugin repos and `@alexein/cli` carry a copy of
 // this file. OpenCode and OpenClaw have no command hooks: their plugins run it from their own
@@ -44,7 +45,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "0.3.3";
+export const VERSION = "0.3.4";
 export const DEFAULT_API = "https://api.alexein.ai";
 // A personal key reaches its member's own memory under this app user name (the console's
 // "X-Alexein-User: me").
@@ -115,8 +116,9 @@ export const TRANSCRIPT_WAIT = 2.0; // seconds a stop waits for the reply to rea
 
 // The tools that change a file and that run a command, by every agent's names for them: Claude
 // Code and Copilot's (Write, Edit, Bash), Cursor's (Write, Shell), Gemini CLI's (write_file,
-// replace, run_shell_command), Antigravity's (write_to_file, replace_file_content, run_command).
-// Codex's apply_patch names its files in the patch.
+// replace, run_shell_command), Antigravity's (write_to_file, replace_file_content, run_command),
+// Grok Build's (write, search_replace, run_terminal_command). Codex's apply_patch names its files
+// in the patch.
 const FILE_TOOLS = new Set([
   "Write",
   "Edit",
@@ -129,8 +131,10 @@ const FILE_TOOLS = new Set([
   "write_to_file",
   "replace_file_content",
   "multi_replace_file_content",
+  "write",
+  "search_replace",
 ]);
-const SHELL_TOOLS = new Set(["Bash", "bash", "Shell", "shell", "run_shell_command", "run_command", "exec"]);
+const SHELL_TOOLS = new Set(["Bash", "bash", "Shell", "shell", "run_shell_command", "run_command", "run_terminal_command", "exec"]);
 const PATCH_TOOLS = new Set(["apply_patch"]);
 // The memory tools that read: an exchange that used one, or had the first search's results, may
 // only restate what memory already holds, and its reply is not saved back (stop()). Matched at the
@@ -195,6 +199,8 @@ function host(id, name, options = {}) {
     data: options.data ?? [],
     promptContext: options.promptContext ?? true,
     lines: options.lines ?? true,
+    // Whether what a session start prints reaches the model: no profile is asked for where it does not.
+    startContext: options.startContext ?? true,
     batch: options.batch || id,
     client: options.client ?? "",
     editContext: options.editContext ?? "",
@@ -236,13 +242,33 @@ export const HOSTS = Object.fromEntries(
       askCatch: false,
       tools: true,
     }),
-    host("codex", "Codex", { data: ["PLUGIN_DATA"], client: "codex", tools: true }),
+    // One folder whether Codex runs it from its plugin or from what `@alexein/cli connect` wrote: the
+    // plugin's skills run in Codex's shell, which names no plugin data folder.
+    host("codex", "Codex", { client: "codex", tools: true }),
     host("gemini", "Gemini CLI"),
     host("antigravity", "Antigravity", { lines: false, client: "antigravity", editContext: "next" }),
     host("opencode", "OpenCode", { client: "opencode", tools: true }),
     host("openclaw", "OpenClaw", { client: "openclaw", tools: true }),
+    // Grok Build runs this plugin's hooks/hooks.json, .mcp.json and skills (`hostOf`). Its session start
+    // and prompt hooks add nothing to the model's input; its before- and after-tool hooks and its stop
+    // do. Its hooks are given GROK_PLUGIN_DATA; the memory tools and the skills name it as their argument.
+    host("grok", "Grok Build", {
+      data: ["GROK_PLUGIN_DATA"],
+      promptContext: false,
+      startContext: false,
+      client: "grok",
+      editContext: "pre",
+      tools: true,
+    }),
   ].map((h) => [h.id, h]),
 );
+
+/** The host a Claude Code command runs in. Grok Build runs Claude Code plugins as they are and names
+ *  its session to their hooks, memory tools and shell commands (GROK_SESSION_ID); Claude Code marks
+ *  its own (CLAUDECODE), so a Claude Code started from Grok's shell stays Claude Code. */
+export function hostOf(hostId, env) {
+  return hostId === CLAUDE && env.GROK_SESSION_ID && !env.CLAUDECODE ? "grok" : hostId;
+}
 
 /** Where an agent other than Claude Code finds the key when it is not in ALEXEIN_API_KEY: the
  *  settings `npx @alexein/cli connect --key` writes. Claude Code has its plugin options. */
@@ -291,7 +317,8 @@ function args(value) {
 
 /**
  * What an agent sent its hook, in the fields Claude Code's hooks carry: session_id, cwd, prompt,
- * tool_name, tool_input, tool_failed, last_assistant_message, transcript_path, stop_hook_active.
+ * tool_name, tool_input, tool_failed, last_assistant_message, transcript_path, stop_hook_active; and
+ * stop_reason.
  * Claude Code's own come through unchanged; so do Codex's, which match.
  */
 export function normalise(h, hook, env) {
@@ -321,10 +348,12 @@ export function normalise(h, hook, env) {
     tool_failed: Boolean(
       hook.error || ["failure", "error"].includes(result.resultType) || response.success === false,
     ),
-    // Codex's Stop, Gemini CLI's AfterAgent, Cursor's afterAgentResponse.
+    // Codex's and Grok Build's Stop, Gemini CLI's AfterAgent, Cursor's afterAgentResponse.
     last_assistant_message: first(hook.last_assistant_message, hook.prompt_response, hook.text),
     transcript_path: first(hook.transcript_path, hook.transcriptPath),
     stop_hook_active: hook.stop_hook_active || Boolean(hook.loop_count),
+    // Grok Build's Stop says why: "end_turn" after a turn, and the session's end once more as it closes.
+    stop_reason: first(hook.reason),
   };
 }
 
@@ -877,6 +906,10 @@ export async function sessionStart(cfg, hook) {
   if (cfg.recording && !cfg.paused) {
     await sweep(cfg, sessionName(hook));
     if (cfg.online && outboxWaiting(cfg)) spawnSender(cfg);
+  }
+  if (!cfg.host.startContext) {
+    if (cfg.signedOut && !cfg.paused) autoSignIn(cfg, hook);
+    return ["", ""];
   }
   if (cfg.checking && !cfg.paused && cfg.host.lines) return [LINES + "\n" + checkingLine(cfg), ""];
   if (cfg.paused) return [cfg.host.lines ? LINES : "", ""];
@@ -2626,7 +2659,7 @@ function pause(cfg) {
 }
 
 function resume(cfg) {
-  drop(path.join(cfg.data, "paused"));
+  fs.rmSync(path.join(cfg.data, "paused"), { force: true });
   return `Alexein is on again for ${cfg.host.name}: sessions are recorded and sent, and recall is back.`;
 }
 
@@ -2762,6 +2795,7 @@ function parseHook(raw) {
 
 export const HOOKS = new Set(["session-start", "prompt", "pre-tool", "tool", "tool-failed", "reply", "stop", "flush"]);
 export const COMMANDS = new Set(["send", "pause", "resume", "status", "sign-in", "sign-in-helper", "mcp"]);
+const SAID = new Set(["pause", "resume", "status", "sign-in"]);
 
 /** `<action> [data]` for Claude Code; `run <host> <action> [data]` for any other agent. What it
  *  prints goes to `print`, stdout by default; a hook reads its JSON from `input`, stdin by default.
@@ -2776,6 +2810,7 @@ export async function main(argv, { input = hookInput, print = (line) => process.
       hostId = rest[1] ?? "";
       rest = rest.slice(2);
     }
+    hostId = hostOf(hostId, process.env);
     action = rest[0] ?? "";
     const data = rest[1] ?? null;
     if (!Object.hasOwn(HOSTS, hostId) || !(HOOKS.has(action) || COMMANDS.has(action))) return 0;
@@ -2823,6 +2858,8 @@ export async function main(argv, { input = hookInput, print = (line) => process.
       }
     } else if (action === "reply") {
       await reply(cfg, hook);
+    } else if (action === "stop" && cfg.host.id === "grok" && hook.stop_reason !== "end_turn") {
+      // The stop Grok Build adds as the session ends, after its SessionEnd sent what was left: no turn.
     } else if (action === "stop") {
       context = await askCatch(cfg, hook);
       if (!context) {
@@ -2840,6 +2877,11 @@ export async function main(argv, { input = hookInput, print = (line) => process.
   } catch (failed) {
     logError(cfg, `${hostId} ${action}: ${describe(failed)}`);
     if (hostId === "cursor" && action === "prompt") print(JSON.stringify({ continue: true }));
+    if (SAID.has(action)) {
+      // Said to the person, who asked for it; Codex's sandbox, say, keeps its shell out of the folder.
+      print(`Alexein could not ${action === "status" ? "read its state" : action}: ${describe(failed)}`);
+      return 1;
+    }
   }
   return 0;
 }
