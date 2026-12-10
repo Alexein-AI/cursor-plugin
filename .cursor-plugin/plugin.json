@@ -2,7 +2,7 @@
   "name": "alexein-ai",
   "displayName": "Alexein AI",
   "version": "1.3.0",
-  "description": "Your personal memory, shared across Cursor, Claude, ChatGPT, Copilot and your other AI tools: Cursor searches what you have told any of them and saves new facts.",
+  "description": "Your personal memory, shared across Grok Build, Claude, ChatGPT, Copilot and your other AI tools: Grok Build searches what you have told any of them and saves new facts.",
   "author": {
     "name": "Alexein AI",
     "email": "zainali@alexein.ai"
