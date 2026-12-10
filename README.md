@@ -37,7 +37,7 @@ To keep the memory tools read-only (no `memory_add`), put `"tools_save": false` 
 reaches it: if `node --version` works in a terminal but not for Grok Build, start Grok Build from that terminal.
 
 Everything saved can be seen, downloaded and erased in the Alexein app, under **My memory**. To disconnect, remove the
-plugin, or revoke its key (**Grok Build · your computer's name**) under **My memory › Personal keys**; for the server added by the
+plugin, or revoke its key (**Grok Build · your computer's name**, or **Grok Build · signed in with a code**) under **My memory › Personal keys**; for the server added by the
 link alone, remove it or disconnect Grok Build in Alexein under **AI assistants**.
 
 ## Help
@@ -52,7 +52,8 @@ The plugin also adds hooks (`hooks/hooks.json`) and an always-on rule with the n
 They use the same sign-in as the memory tools (above). If you leave it, it
 opens again at most once a day, three times in all; after **Cancel** it never opens by itself again, and
 `node <plugin>/scripts/alexein_hooks.mjs run cursor sign-in` opens it whenever you like. The key it makes is a
-personal key labelled **Grok Build · your computer's name**, listed under **My memory › Personal keys**, and kept in
+personal key labelled **Grok Build · your computer's name** (**Grok Build · signed in with a code** when it was signed in with
+a code, below), listed under **My memory › Personal keys**, and kept in
 `~/.alexein/hooks/cursor/`, readable only by you. Instead, a key of your own can go in `ALEXEIN_API_KEY` (a personal
 key from **My memory › Personal keys**, **Read and write**; or `api_key` in `~/.config/alexein/hooks.json`). It is used
 only once Alexein says it is a personal key: a project's key (the one your own app uses) would save your sessions
@@ -70,7 +71,7 @@ Signed in, or with a key:
   changed and commands run (never their contents or output), five exchanges at a time. Anything that looks like a
   password, key or token is removed first. `ALEXEIN_CAPTURE=false` keeps recall and saves nothing.
 
-`ALEXEIN_RECALL_EVERY_PROMPT=0` turns off the lookup of later messages; `ALEXEIN_ASK_CATCH` has no effect in Grok Build: its stop hook can only send the agent on with a message in your name. With `ALEXEIN_RECALL_BEFORE_EDIT=1`, the first edit of a file also brings what memory holds about it (the search names the file and up to six names from the edit, never the file's contents) with that edit's result (Grok Build's before-tool hook can't add context). `ALEXEIN_SIGN_IN=0` keeps the sign-in from opening on its own.
+`ALEXEIN_RECALL_EVERY_PROMPT=0` turns off the lookup of later messages; `ALEXEIN_ASK_CATCH` has no effect in Grok Build: its stop hook can only send the agent on with a message in your name. With `ALEXEIN_RECALL_BEFORE_EDIT=1`, the first edit of a file also brings what memory holds about it (the search names the file and up to six names from the edit, never the file's contents) with that edit's result (Grok Build's before-tool hook can't add context). `ALEXEIN_SIGN_IN=0` keeps the sign-in from ever opening a browser. Then, as in CI or over SSH, `run cursor sign-in` prints an address to open in a browser on any computer, and the page shows a code to give back with the command it prints; the key is labelled **Grok Build · signed in with a code**. A `BROWSER` set in the environment is what opens the browser.
 
 `node <plugin>/scripts/alexein_hooks.mjs run cursor pause` (or `resume`, `status`) turns this off and on; the memory
 tools keep working while paused. The hooks and the memory tools' server are the same script as the Claude Code
