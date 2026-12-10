@@ -47,7 +47,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "0.3.7";
+export const VERSION = "0.3.8";
 export const DEFAULT_API = "https://api.alexein.ai";
 // A personal key reaches its member's own memory under this app user name (the console's
 // "X-Alexein-User: me").
@@ -2265,7 +2265,11 @@ function signInElsewhere(cfg, console_) {
   });
   const url = authorizeUrl(console_, PASTE_URI, challenge, state, cfg.host.client);
   return (
-    (cfg.host.away ? "" : "No browser can open here. ") +
+    (cfg.host.away
+      ? ""
+      : attended(cfg.env)
+        ? "Sign-in is set not to open a browser (ALEXEIN_SIGN_IN=0). "
+        : "No browser can open here. ") +
     `To sign in ${cfg.host.name} to Alexein, open this address in a browser` +
     ` on any computer, sign in there and select Allow:\n\n${url}\n\nThe page then shows a code: give it` +
     ` back with ${codeHow(cfg)} within 10 minutes of selecting Allow, and at most 30 minutes from now.` +
@@ -2442,11 +2446,14 @@ async function giveBack(console_, key) {
 }
 
 /** The person's browser opened on `url`; whether it could be. BROWSER, where it is set, names the
- *  opener on every system, as other command-line tools read it: its first command (they are
- *  separated by the path separator), its words split on spaces, `%s` the address or else the
- *  address after them. It is run as it is, never through a shell. */
+ *  opener on every system, as other command-line tools read it: a whole path that is there (spaces
+ *  and all: C:\Program Files\…); else its first command (they are separated by the path
+ *  separator), its words split on spaces, `%s` the address or else the address after them. It is
+ *  run as it is, never through a shell. */
 export function openBrowser(url, env = process.env) {
-  const [opener, ...words] = text(env.BROWSER).split(path.delimiter)[0].trim().split(/\s+/).filter(Boolean);
+  const browser = text(env.BROWSER).trim();
+  const whole = browser && path.isAbsolute(browser) && fs.existsSync(browser);
+  const [opener, ...words] = whole ? [browser] : browser.split(path.delimiter)[0].trim().split(/\s+/).filter(Boolean);
   const given = words.some((word) => word.includes("%s"));
   const [command, argv] = opener
     ? [opener, given ? words.map((word) => word.replaceAll("%s", url)) : [...words, url]]
@@ -2931,6 +2938,7 @@ export function status(cfg) {
   let recall;
   if (cfg.paused) recall = `off while paused (${resumeHow(cfg)})`;
   else if (shown.key_checking && !kept) recall = "waiting for the key to be confirmed";
+  else if (unchecked) recall = "on once Alexein confirms the key";
   else if (shown.key_set && !(refused && key.includes("refused")))
     recall = "on (the first message of each session" + (cfg.recallEvery ? ", and later messages on a new topic)" : ")");
   else recall = `off: ${turnOnHow(cfg)} turns it on`;
