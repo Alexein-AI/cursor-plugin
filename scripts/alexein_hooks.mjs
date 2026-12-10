@@ -47,7 +47,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "0.3.6";
+export const VERSION = "0.3.8";
 export const DEFAULT_API = "https://api.alexein.ai";
 // A personal key reaches its member's own memory under this app user name (the console's
 // "X-Alexein-User: me").
@@ -242,7 +242,9 @@ export const HOSTS = Object.fromEntries(
       editContext: "post",
       tools: true,
     }),
-    host("cursor", "Cursor", {
+    // The console's names (SIGN_IN_CLIENTS): the app once called Cursor is Grok Build, and Grok's
+    // terminal agent (`grok`) is Grok Build terminal.
+    host("cursor", "Grok Build", {
       promptContext: false,
       lines: false,
       client: "cursor",
@@ -262,7 +264,7 @@ export const HOSTS = Object.fromEntries(
     // Grok Build runs this plugin's hooks/hooks.json, .mcp.json and skills (`hostOf`). Its session start
     // and prompt hooks add nothing to the model's input; its before- and after-tool hooks and its stop
     // do. Its hooks are given GROK_PLUGIN_DATA; the memory tools and the skills name it as their argument.
-    host("grok", "Grok Build", {
+    host("grok", "Grok Build terminal", {
       commands: "/alexein:",
       data: ["GROK_PLUGIN_DATA"],
       promptContext: false,
@@ -988,7 +990,7 @@ function offLine(cfg) {
   return (
     "- Automatic recall and saving are off: the plugin's hooks are not signed in to Alexein" +
     ` (${toolsToo(cfg, false)}). If they ask why memory was not looked up on its own,` +
-    ` ${signInHow(cfg)} turns it on.`
+    ` ${turnOnHow(cfg)} turns it on.`
   );
 }
 
@@ -2112,6 +2114,9 @@ const PASTE_STATE = "sign-in-paste.json";
 const shellHow = (cfg, action) => `node "${SCRIPT}" run ${cfg.host.id} ${action} "${cfg.data}"`;
 const commandHow = (cfg, action) => (cfg.host.commands ? cfg.host.commands + action : `\`${shellHow(cfg, action)}\``);
 const signInHow = (cfg) => commandHow(cfg, "sign-in");
+/** What turns recall on: the sign-in, or where an agent has none (host.client), a key. */
+const turnOnHow = (cfg) =>
+  cfg.host.client ? signInHow(cfg) : `a personal key in ALEXEIN_API_KEY (or api_key in ${settingsPath()})`;
 const statusHow = (cfg) => commandHow(cfg, "status");
 const resumeHow = (cfg) => commandHow(cfg, "resume");
 
@@ -2135,9 +2140,9 @@ export function consoleUrl(cfg) {
   return usableApi(named) ? named : "";
 }
 
-/** Whether a browser opened here is seen: by a person at this session (`attended`), in an agent
- *  not reached from elsewhere (host.away). */
-const nearby = (cfg) => !cfg.host.away && attended(cfg.env);
+/** Whether a browser may be opened here: one a person at this session sees (`attended`), in an
+ *  agent not reached from elsewhere (host.away), and not with ALEXEIN_SIGN_IN=0. */
+const nearby = (cfg) => !cfg.host.away && flag(cfg.env.ALEXEIN_SIGN_IN, true) && attended(cfg.env);
 
 /** Whether a person is at this session to see a browser open: not `claude -p` or the SDK, not CI,
  *  not over SSH, and on Linux only with a display. */
@@ -2168,7 +2173,7 @@ function inFlight(cfg) {
 export function autoSignIn(cfg, hook) {
   if (!cfg.host.client || !cfg.signedOut || cfg.paused) return false;
   if (![null, undefined, "", "startup"].includes(hook.source)) return false;
-  if (!flag(cfg.env.ALEXEIN_SIGN_IN, true) || !nearby(cfg)) return false;
+  if (!nearby(cfg)) return false;
   if (!consoleUrl(cfg)) return false;
   const last = asObject(readJson(path.join(cfg.data, SIGN_IN_STATE), {}));
   if (last.result === "cancelled") return false; // they said no: only /alexein:sign-in opens it again
@@ -2213,8 +2218,9 @@ export function signIn(cfg) {
       " or set a personal key from that app's My memory › Personal keys."
     );
   }
+  if (!nearby(cfg))
+    return inFlight(cfg) ? "A sign-in is already under way. Wait a moment and try again." : signInElsewhere(cfg, console_);
   if (inFlight(cfg)) return "A sign-in is already open in your browser. Finish it there, or wait a few minutes.";
-  if (!nearby(cfg)) return signInElsewhere(cfg, console_);
   fs.mkdirSync(cfg.data, { recursive: true, mode: 0o700 });
   const before = readJson(path.join(cfg.data, SIGN_IN_STATE), {});
   const tries = isObject(before) ? Number(before.auto_tries || 0) : 0;
@@ -2259,7 +2265,11 @@ function signInElsewhere(cfg, console_) {
   });
   const url = authorizeUrl(console_, PASTE_URI, challenge, state, cfg.host.client);
   return (
-    (cfg.host.away ? "" : "No browser can open here. ") +
+    (cfg.host.away
+      ? ""
+      : attended(cfg.env)
+        ? "Sign-in is set not to open a browser (ALEXEIN_SIGN_IN=0). "
+        : "No browser can open here. ") +
     `To sign in ${cfg.host.name} to Alexein, open this address in a browser` +
     ` on any computer, sign in there and select Allow:\n\n${url}\n\nThe page then shows a code: give it` +
     ` back with ${codeHow(cfg)} within 10 minutes of selecting Allow, and at most 30 minutes from now.` +
@@ -2304,12 +2314,25 @@ export async function signInCode(cfg, given) {
     );
   } catch (failed) {
     outcome.result = "failed";
-    outcome.detail = text(failed?.message ?? failed).slice(0, 200);
-    return `Alexein did not accept the code (${outcome.detail}). Give it again, or start again with ${signInHow(cfg)}.`;
+    outcome.detail = text(failed?.message ?? failed).slice(0, 300);
+    return refusedCode(cfg, failed, outcome.detail);
   } finally {
     writeJson(path.join(cfg.data, SIGN_IN_STATE), { ...began, ...outcome, ended_at: now() });
     release();
   }
+}
+
+/** What a person is told of a code the console did not take. The console uses a code up when it
+ *  reads it (invalid_grant), so it cannot be given again; only one it does not know may be one
+ *  mistyped, whose right spelling still works. Anything else (Alexein not reached, say) left the code
+ *  as it was. */
+function refusedCode(cfg, failed, detail) {
+  const again = `start the sign-in again with ${signInHow(cfg)}.`;
+  if (failed?.error !== "invalid_grant") return `Alexein did not accept the code (${detail}). Give it again, or ${again}`;
+  const reason = failed.reason ? `${failed.reason.replace(/[.\s]*$/, "")}. ` : "";
+  if (/\bunknown\b/i.test(failed.reason))
+    return `Alexein did not accept the code: ${reason}If it was mistyped, give it again; if not, ${again}`;
+  return `Alexein did not accept the code: ${reason}S${again.slice(1)}`;
 }
 
 /** The code given to `sign-in-code`: stdin's JSON `{"code"}`, as a plugin sends it, or its text. */
@@ -2388,7 +2411,8 @@ async function consolePost(url, body, bearer = "") {
 }
 
 /** The code and verifier, for the key and the API it works on; throws with what the console said
- *  when it gives none. `client` again: a code issued to another is refused. */
+ *  when it gives none: its error, and its reason (`reason`) as printable text. `client` again: a
+ *  code issued to another is refused. */
 async function exchangeCode(console_, code, verifier, redirectUri, client) {
   const [status, raw] = await consolePost(`${console_}/api/desktop/token`, {
     code,
@@ -2397,7 +2421,12 @@ async function exchangeCode(console_, code, verifier, redirectUri, client) {
     client,
   });
   const answer = asObject(raw);
-  if (status !== 200) throw new Error(`HTTP ${status}: ${text(answer.error).slice(0, 80)}`);
+  if (status !== 200) {
+    const reason = printable(answer.error_description, 160);
+    const failed = new Error(`HTTP ${status}: ${printable(answer.error, 80)}${reason ? `: ${reason}` : ""}`);
+    Object.assign(failed, { error: printable(answer.error, 80), reason });
+    throw failed;
+  }
   const key = text(answer.key).trim();
   const api = text(answer.api_url).replace(/\/+$/, "");
   if (!key || !usableApi(api)) throw new Error("the console's answer has no usable key or API address");
@@ -2416,10 +2445,19 @@ async function giveBack(console_, key) {
   }
 }
 
-/** The person's browser opened on `url`; whether it could be. */
-function openBrowser(url) {
-  const [command, argv] =
-    process.platform === "darwin"
+/** The person's browser opened on `url`; whether it could be. BROWSER, where it is set, names the
+ *  opener on every system, as other command-line tools read it: a whole path that is there (spaces
+ *  and all: C:\Program Files\…); else its first command (they are separated by the path
+ *  separator), its words split on spaces, `%s` the address or else the address after them. It is
+ *  run as it is, never through a shell. */
+export function openBrowser(url, env = process.env) {
+  const browser = text(env.BROWSER).trim();
+  const whole = browser && path.isAbsolute(browser) && fs.existsSync(browser);
+  const [opener, ...words] = whole ? [browser] : browser.split(path.delimiter)[0].trim().split(/\s+/).filter(Boolean);
+  const given = words.some((word) => word.includes("%s"));
+  const [command, argv] = opener
+    ? [opener, given ? words.map((word) => word.replaceAll("%s", url)) : [...words, url]]
+    : process.platform === "darwin"
       ? ["open", [url]]
       : process.platform === "win32"
         ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
@@ -2531,7 +2569,7 @@ export async function signInHelper(cfg, { opener = null, wait = 0 } = {}) {
     const url = authorizeUrl(console_, redirectUri, challenge, state, cfg.host.client);
     let opened;
     try {
-      opened = await (opener ?? io.openBrowser)(url);
+      opened = await (opener ?? io.openBrowser)(url, cfg.env);
     } catch {
       opened = false;
     }
@@ -2579,7 +2617,7 @@ function notSignedIn(cfg) {
   if (cfg.projectKey)
     return (
       `The key set for ${cfg.host.name} is not a personal key, so the memory tools do not use it.` +
-      ` Make a personal key under My memory › Personal keys, or sign in with ${signInHow(cfg)}.`
+      ` Make a personal key under My memory › Personal keys` + (cfg.host.client ? `, or sign in with ${signInHow(cfg)}.` : ".")
     );
   if (cfg.refused && cfg.keySource === "sign-in")
     return `Alexein refused the signed-in key (it was revoked). ${signInHow(cfg)} signs in again.`;
@@ -2587,7 +2625,7 @@ function notSignedIn(cfg) {
     return `Alexein refused the key set for ${cfg.host.name}. Make a new one under My memory › Personal keys and set it.`;
   if (cfg.checking)
     return "Alexein could not be reached to confirm the key set here; it is asked again with the next call.";
-  if (cfg.host.away)
+  if (!nearby(cfg))
     return `Alexein is not signed in for ${cfg.host.name}. ${signInHow(cfg)} gives the address to sign in.`;
   return (
     `Alexein is not signed in for ${cfg.host.name}. Its sign-in opens in the browser; select Allow there,` +
@@ -2649,9 +2687,11 @@ function unsigned(cfg, message, session) {
       ? [
           {
             name: SIGN_IN_TOOL,
-            description:
-              "Alexein, this person's memory, is not signed in yet. Call this to open its sign-in in their" +
-              " browser; once they select Allow, the memory tools appear.",
+            description: nearby(cfg)
+              ? "Alexein, this person's memory, is not signed in yet. Call this to open its sign-in in their" +
+                " browser; once they select Allow, the memory tools appear."
+              : "Alexein, this person's memory, is not signed in yet. Call this for the address where they sign" +
+                " in; once they give back the code it shows, the memory tools appear.",
             inputSchema: { type: "object", properties: {} },
           },
         ]
@@ -2837,7 +2877,7 @@ export function status(cfg) {
       ? "/plugin > Installed > alexein > Configure options"
       : `ALEXEIN_API_KEY, or api_key in ${settingsPath()}`;
   let refused = isObject(shown.key_refused) ? shown.key_refused : null;
-  let saving = shown.capture ?? true ? "on" : "off (the capture option)";
+  let saving = shown.capture ?? cfg.capture ? "on" : "off (the capture option)";
   const kept = signedIn(cfg.data);
   let bySignIn = shown.key_source === "sign-in" || Boolean(kept && !shown.key_set);
   const wasRefused = readJson(path.join(cfg.data, "refused.json"), {});
@@ -2848,12 +2888,15 @@ export function status(cfg) {
     refused = null;
     bySignIn = true;
   }
+  // Before any session start: the key this environment holds, not yet checked, or none.
+  const unchecked = !("key_set" in shown) && Boolean(cfg.key && !cfg.refused);
+  if (!("key_set" in shown)) shown = { ...shown, key_set: unchecked };
   let key;
   if (shown.key_project && !bySignIn) {
     key =
       "the key set is not a personal key (a project's key, say), so the hooks do not use" +
       " it: with it, your sessions would be saved to an app user of that project. Make a" +
-      ` personal key under My memory › Personal keys, or sign in with ${signInHow(cfg)}`;
+      ` personal key under My memory › Personal keys` + (cfg.host.client ? `, or sign in with ${signInHow(cfg)}` : "");
     saving = "off (needs a personal key or a sign-in)";
     shown = { ...shown, key_set: false };
   } else if (shown.key_checking && !kept) {
@@ -2861,13 +2904,18 @@ export function status(cfg) {
       "set, not yet confirmed as a personal key: Alexein could not be reached to check it," +
       " and it is asked again within minutes";
     saving = "waiting: exchanges are kept on this computer and saved once the key is confirmed";
-  } else if (!("key_set" in shown)) {
-    key = "unknown until the next session starts";
+  } else if (unchecked) {
+    key = "set; Alexein checks it when the next session starts";
+  } else if (!shown.key_set && !cfg.host.client) {
+    key =
+      "not set. The memory tools still work through their own sign-in; automatic recall and saving" +
+      ` sessions need ${turnOnHow(cfg)}`;
+    saving = "off (needs an API key)";
   } else if (!shown.key_set) {
     key =
       (cfg.host.tools
-        ? "not set. Automatic recall, saving sessions and the memory tools need it signed in:"
-        : "not set. The memory tools still work through their own sign-in; automatic recall" +
+        ? "not signed in. Automatic recall, saving sessions and the memory tools need a sign-in:"
+        : "not signed in. The memory tools still work through their own sign-in; automatic recall" +
           " and saving sessions need the hooks signed in:") + ` ${signInHow(cfg)} (or a key in ${where})`;
     saving = "off (needs a sign-in or an API key)";
   } else if (refused && bySignIn) {
@@ -2890,9 +2938,10 @@ export function status(cfg) {
   let recall;
   if (cfg.paused) recall = `off while paused (${resumeHow(cfg)})`;
   else if (shown.key_checking && !kept) recall = "waiting for the key to be confirmed";
+  else if (unchecked) recall = "on once Alexein confirms the key";
   else if (shown.key_set && !(refused && key.includes("refused")))
     recall = "on (the first message of each session" + (cfg.recallEvery ? ", and later messages on a new topic)" : ")");
-  else recall = `off: ${signInHow(cfg)} turns it on`;
+  else recall = `off: ${turnOnHow(cfg)} turns it on`;
   const lines = [
     `Alexein for ${cfg.host.name}`,
     `- API key: ${key}`,
@@ -2913,7 +2962,12 @@ export function status(cfg) {
   if (rejected) lines.push(`- Batches the API refused, kept in ${path.join(cfg.data, "rejected")}: ${rejected}`);
   const tried = readJson(path.join(cfg.data, SIGN_IN_STATE), {});
   if (isObject(tried) && tried.opened_at && !shown.key_set) {
-    if (!tried.ended_at) {
+    const until = text(asObject(readJson(path.join(cfg.data, PASTE_STATE), {})).expires_at);
+    if (!tried.ended_at && tried.by === "asked, to paste") {
+      // A sign-in by code: an address was given, and no browser opened here.
+      if (since(until) < 0) lines.push(`- Sign-in: address given at ${tried.opened_at}, waiting for the code until ${until}`);
+      else lines.push(`- Last sign-in: ${tried.opened_at}, address given; no code came back before it expired`);
+    } else if (!tried.ended_at) {
       lines.push(`- Sign-in: opened in the browser at ${tried.opened_at}, waiting`);
     } else {
       const said = tried.result || "ended";
