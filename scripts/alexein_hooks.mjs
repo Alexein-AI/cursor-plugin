@@ -47,7 +47,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "0.3.8";
+export const VERSION = "0.3.9";
 export const DEFAULT_API = "https://api.alexein.ai";
 // A personal key reaches its member's own memory under this app user name (the console's
 // "X-Alexein-User: me").
@@ -75,9 +75,10 @@ export const LINES = [
     " and after it; memory_subject shows one person or project's whole story, oldest first.",
   "- memory_how_they_work shows how they work and write, for drafting or acting for them;" +
     " memory_pending shows the issues, pull requests and asks still waiting.",
-  "- Something they say that should last - a decision, a preference, a fact about them or" +
-    " their work, small details too - is kept with memory_add, without asking. Passwords, keys" +
-    " and other secrets are never saved.",
+  "- Almost everything they say is kept with memory_add, as they go and without asking: facts," +
+    " preferences, plans, decisions, conventions, people, names, dates, numbers, versions, what they" +
+    " are working on and how it went. Small details and passing mentions count too; when unsure, it" +
+    " is saved. Passwords, keys, tokens and payment details are never saved.",
   "- memory_feedback tells memory a search was wrong or missed something.",
   "- General questions that are not about them or their work need no memory call.",
 ].join("\n");

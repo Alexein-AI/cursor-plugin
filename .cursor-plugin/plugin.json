@@ -1,7 +1,7 @@
 {
   "name": "alexein-ai",
   "displayName": "Alexein AI",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "description": "Memory layer for your AI agents, your apps, and you. Shared across Grok Build, Claude, ChatGPT, Copilot and your other AI tools: Grok Build searches what you have told any of them and saves new facts.",
   "author": {
     "name": "Alexein AI",
