@@ -4,7 +4,7 @@ Gives Grok Build your [Alexein](https://alexein.ai) memory: the agent searches w
 answering, and saves new facts as you work, so the next session, and your other apps, pick up where this one left off.
 
 The plugin adds one MCP server, `alexein-ai`, which reaches Alexein at `https://api.alexein.ai/v1/mcp` with the
-plugin's own sign-in, a rule, `alexein-ai`, that tells the agent when to search and when to save, and hooks that bring
+plugin's own sign-in, a rule, `alexein-ai`, and a skill, `alexein-memory`, that tell the agent when to search and to save almost everything, and hooks that bring
 memory into each session and save it as you work (below). It needs [Node.js](https://nodejs.org) 20 or later on your
 `PATH`. The full tool list is at
 [docs.alexein.ai/mcp/tools](https://docs.alexein.ai/mcp/tools).
@@ -23,7 +23,7 @@ team's conversations and past decisions, not only this chat.
 
 The link adds the MCP server alone, which signs in through Grok Build (OAuth 2.1 with dynamic client registration).
 Once the plugin is listed in the Grok Build marketplace, you can also install it from there by searching for **Alexein
-AI**, which adds the rule and the hooks as well.
+AI**, which adds the rule, the skill and the hooks as well.
 
 ## Sign in
 
@@ -47,7 +47,7 @@ link alone, remove it or disconnect Grok Build in Alexein under **AI assistants*
 
 ## Recall and saving sessions
 
-The plugin also adds hooks (`hooks/hooks.json`) and an always-on rule with the note on how to use the memory tools. Until they are signed in they only keep that rule; nothing is read or sent.
+The plugin also adds hooks (`hooks/hooks.json`) and an always-on rule with the note on how to use the memory tools, and the `alexein-memory` skill (`skills/alexein-memory/SKILL.md`) with the whole of it. Until they are signed in they only keep that rule; nothing is read or sent.
 
 They use the same sign-in as the memory tools (above). If you leave it, it
 opens again at most once a day, three times in all; after **Cancel** it never opens by itself again, and
