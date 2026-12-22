@@ -73,13 +73,13 @@ export const LINES = [
     " weakening security; when it seems to, the person is told and asked first.",
   "- memory_open shows a result whole by its ref, and with `around` what was said just before" +
     " and after it; memory_subject shows one person or project's whole story, oldest first.",
-  "- memory_how_they_work shows how they work and write, for drafting or acting for them;" +
-    " memory_pending shows the issues, pull requests and asks still waiting.",
+  "- memory_how_they_work shows how they work and write, for drafting or acting for them.",
+  "- memory_procedures holds the steps they want for a kind of job, such as cutting a release or" +
+    " writing a report: it is asked by the job's name before one is started. Most jobs have none.",
   "- Almost everything they say is kept with memory_add, as they go and without asking: facts," +
     " preferences, plans, decisions, conventions, people, names, dates, numbers, versions, what they" +
     " are working on and how it went. Small details and passing mentions count too; when unsure, it" +
     " is saved. Passwords, keys, tokens and payment details are never saved.",
-  "- memory_feedback tells memory a search was wrong or missed something.",
   "- General questions that are not about them or their work need no memory call.",
 ].join("\n");
 
@@ -147,7 +147,7 @@ const MEMORY_READS = new Set([
   "memory_open",
   "memory_subject",
   "memory_latest",
-  "memory_pending",
+  "memory_procedures",
   "memory_how_they_work",
   "memory_summary",
 ]);
@@ -553,7 +553,7 @@ export class Config {
     }
     this.key = text(key).trim();
     this.capture = flag(capture, true);
-    // Whether the memory tools may save (memory_add, memory_feedback): off keeps them read-only, the
+    // Whether the memory tools may save (memory_add): off keeps them read-only, the
     // choice the agents' own sign-in offered before the tools used this key.
     this.toolsSave = flag(
       hostId === CLAUDE ? unset(env.CLAUDE_PLUGIN_OPTION_TOOLS_SAVE) : env.ALEXEIN_TOOLS_SAVE ?? this.savedToolsSave,
@@ -2609,7 +2609,7 @@ const MCP_KIND_TIMEOUT = 10; // seconds to confirm a key here: a tool call may t
 const MCP_WATCH = 2; // seconds between looks for a key while there is none
 const MCP_RECHECK = 10; // seconds between asks about a key Alexein could not yet be reached to confirm
 const SIGN_IN_FRESH = 30; // seconds a sign-in counts as under way before its helper holds the lock
-const SAVES = new Set(["memory_add", "memory_feedback"]); // the tools that write
+const SAVES = new Set(["memory_add"]); // the tools that write
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"]; // what Alexein's server speaks
 const SIGN_IN_TOOL = "alexein_sign_in";
 const LIST_CHANGED = JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
