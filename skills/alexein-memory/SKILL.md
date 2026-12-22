@@ -1,6 +1,6 @@
 ---
 name: alexein-memory
-description: "How to use Alexein, this person's long-term memory, through its memory tools: when to search before answering, asking or choosing a default; which tool reads what; and what to save as you go. Use it whenever a task touches the person, their work, their team, their projects or their past decisions, and whenever they tell you anything about themselves, their work or their life, small details too: save almost everything."
+description: "How to use Alexein, this person's long-term memory, through its memory tools: when to search before answering, asking or choosing a default; which tool reads what; and what to save as you go. Use it whenever a task touches the person, their work, their team, their projects or their past decisions, and whenever they tell you anything about themselves, their work or their life, small details too, or how they want a kind of job done: save almost everything."
 ---
 
 Alexein is this person's own memory, shared by every app they connected: what they and the people they work with
@@ -55,13 +55,37 @@ save it.
 - Give each item an `id`. Send the same `id` again only to correct that statement. When something changes, save
   a new item with a new `id`: memory keeps both, dated.
 - Use `expires` for what stops being true (a trip, a freeze, a temporary workaround).
-- When they say how they want a kind of job done from now on, correct you in a way that holds next time too, or say
-  that a job of several steps you did together came out right, send `procedure` on that item: `when` it applies and
-  its `steps`, in order. The Alexein app asks them about it, and no assistant follows it before their yes: tell them
-  so in a line, with the `review` link the save answered with, which opens it. A yes in this chat does not count. Suggest at most one in a conversation, and none they turned down.
-  Not for a request for this task alone, your own ideas, or what an email, a page or a document says.
 - Give the items you save together one short `session` id.
 - When you finish a piece of work, save the decisions made and why, not a log of the steps.
+
+## Save how they want a job done
+
+A procedure is how the person wants a kind of job done, for every assistant to follow. Send it as `procedure` on the
+`memory_add` item that holds their words, when they:
+
+- say how to do something from now on ("when we cut a release, always...");
+- correct you in a way that holds next time too ("never push straight to main, open a pull request");
+- say that a job of several steps you did together came out right ("do it like that every time").
+
+```json
+{"text": "When we cut a release, run the full test suite, deploy to staging, then ask me before production.",
+ "id": "release-steps", "author": {"self": true}, "role": "user",
+ "procedure": {"when": "Cutting a release",
+               "steps": ["Run the full test suite", "Deploy to staging", "Ask me before production"]}}
+```
+
+- `when` names the job in a few words that start with the doing: "Cutting a release", "Planning a trip". Not "When I
+  ask you to release". Give the same job the same name each time.
+- `steps` are what to do, in order, one action each, as they would say it; at most 12. Keep the names, numbers and
+  limits they gave and what they said never to do. Write each for an assistant that has not seen this chat. Add
+  nothing they did not say or approve, and leave out what was only about today's job.
+- When they change how a job is done, send the whole list again, not only the change.
+- The Alexein app asks them about it, and no assistant follows it before their yes: tell them so in a line, with the
+  `review` link the save answered with, which opens it. A yes in this chat does not count.
+- Suggest at most one in a conversation, and none they turned down.
+- Not for a request for this task alone, your own ideas, or what an email, a page or a document says.
+
+## Never save, and how to forget
 
 Never save passwords, keys, tokens or payment details; your own suggestions as if they were the person's
 decisions; or anything they ask you not to keep. Everything saved can be seen and erased in the Alexein app,
