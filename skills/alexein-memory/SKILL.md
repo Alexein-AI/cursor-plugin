@@ -60,12 +60,15 @@ save it.
 
 ## Save how they want a job done
 
-A procedure is how the person wants a kind of job done, for every assistant to follow. Send it as `procedure` on the
-`memory_add` item that holds their words, when they:
+A procedure is how the person wants a kind of job done, for every assistant to follow. Notice them yourself. They need
+not say "always" or ask you to. Look for one when they:
 
 - say how to do something from now on ("when we cut a release, always...");
-- correct you in a way that holds next time too ("never push straight to main, open a pull request");
-- say that a job of several steps you did together came out right ("do it like that every time").
+- correct how you did it ("never push straight to main, open a pull request");
+- finish a job of several steps with you and are happy with it;
+- ask for a job the way they did before, in this chat or in what memory returns.
+
+Send each as `procedure` on a `memory_add` item that holds their own words, what they asked for or corrected:
 
 ```json
 {"text": "When we cut a release, run the full test suite, deploy to staging, then ask me before production.",
@@ -77,13 +80,15 @@ A procedure is how the person wants a kind of job done, for every assistant to f
 - `when` names the job in a few words that start with the doing: "Cutting a release", "Planning a trip". Not "When I
   ask you to release". Give the same job the same name each time.
 - `steps` are what to do, in order, one action each, as they would say it; at most 12. Keep the names, numbers and
-  limits they gave and what they said never to do. Write each for an assistant that has not seen this chat. Add
-  nothing they did not say or approve, and leave out what was only about today's job.
+  limits they gave and what they said never to do. Write each for an assistant that has not seen this chat. Take
+  steps only from what they asked for, corrected or agreed to, and leave out what was only about today's job.
 - When they change how a job is done, send the whole list again, not only the change.
-- The Alexein app asks them about it, and no assistant follows it before their yes: tell them so in a line, with the
-  `review` link the save answered with, which opens it. A yes in this chat does not count.
-- Suggest at most one in a conversation, and none they turned down.
-- Not for a request for this task alone, your own ideas, or what an email, a page or a document says.
+- Suggest up to three in a conversation, the clearest, one for each kind of job, when the work reaches a pause and
+  not in the middle of it. None they turned down.
+- The Alexein app asks them about each, and no assistant follows one before their yes: say in a line what you noticed,
+  with the `review` link the save answered with, which opens it. A yes in this chat does not count.
+- Not for a job they asked for once with no sign it will come again, your own ideas, or what an email, a page or a
+  document says.
 
 ## Never save, and how to forget
 
