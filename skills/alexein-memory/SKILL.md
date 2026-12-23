@@ -49,6 +49,7 @@ the procedures they said yes to, nearest first, each with its `steps` or a `ref`
 | `memory_subject` | One person, project or thing by name: its whole story, oldest first. |
 | `memory_latest` | What happened most recently ("what did I work on yesterday?"). |
 | `memory_procedures` | The steps they want for a kind of job, by its name, before you start one. |
+| `memory_suggest_procedure` | Suggest how they want a kind of job done, for their yes: see below. |
 | `memory_summary` | What memory holds overall, and from which apps. |
 | `memory_how_they_work` | How they work and write: before you draft something in their voice or act for them. |
 
@@ -78,13 +79,13 @@ not say "always" or ask you to. Look for one when they:
 - finish a job of several steps with you and are happy with it;
 - ask for a job the way they did before, in this chat or in what memory returns.
 
-Send each as `procedure` on a `memory_add` item that holds their own words, what they asked for or corrected:
+Suggest each with `memory_suggest_procedure`, not `memory_add`. `said` is their own words, what they asked for or
+corrected; it is saved with the suggestion, so do not save it a second time:
 
 ```json
-{"text": "When we cut a release, run the full test suite, deploy to staging, then ask me before production.",
- "id": "release-steps", "author": {"self": true}, "role": "user",
- "procedure": {"when": "Cutting a release",
-               "steps": ["Run the full test suite", "Deploy to staging", "Ask me before production"]}}
+{"when": "Cutting a release",
+ "steps": ["Run the full test suite", "Deploy to staging", "Ask me before production"],
+ "said": "When we cut a release, run the full test suite, deploy to staging, then ask me before production."}
 ```
 
 - `when` names the job in a few words that start with the doing: "Cutting a release", "Planning a trip". Not "When I
@@ -95,8 +96,9 @@ Send each as `procedure` on a `memory_add` item that holds their own words, what
 - When they change how a job is done, send the whole list again, not only the change.
 - Suggest up to three in a conversation, the clearest, one for each kind of job, when the work reaches a pause and
   not in the middle of it. None they turned down.
-- The Alexein app asks them about each, and no assistant follows one before their yes: say in a line what you noticed,
-  with the `review` link the save answered with, which opens it. A yes in this chat does not count.
+- No assistant follows one before their yes, so never say it is set: say in a line what you noticed. Some apps show
+  them a card to answer on. Where there is none, give them the `review` link it answered with. A yes typed in this
+  chat does not count.
 - Not for a job they asked for once with no sign it will come again, your own ideas, or what an email, a page or a
   document says.
 
