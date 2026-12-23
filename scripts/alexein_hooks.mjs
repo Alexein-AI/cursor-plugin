@@ -73,7 +73,7 @@ export const LINES = [
     " weakening security; when it seems to, the person is told and asked first.",
   "- memory_open shows a result whole by its ref, and with `around` what was said just before" +
     " and after it; memory_subject shows one person or project's whole story, oldest first.",
-  "- memory_how_they_work shows how they work and write, for drafting or acting for them.",
+  "- memory_writing_style shows how they write by place, for drafting in their voice.",
   "- memory_procedures holds the steps they want for a kind of job, such as cutting a release or" +
     " writing a report: it is asked by the job's name before one is started. Most jobs have none.",
   "- Almost everything they say is kept with memory_add, as they go and without asking: facts," +
@@ -148,7 +148,8 @@ const MEMORY_READS = new Set([
   "memory_subject",
   "memory_latest",
   "memory_procedures",
-  "memory_how_they_work",
+  "memory_writing_style",
+  "memory_how_they_work", // what an older server calls it
   "memory_summary",
 ]);
 const FILE_KEYS = ["file_path", "notebook_path", "path", "filePath", "target_file", "TargetFile"];
@@ -929,7 +930,7 @@ export async function sessionStart(cfg, hook) {
   if (cfg.paused) return [cfg.host.lines ? LINES : "", ""];
   if (!cfg.signedOut) {
     const lines = cfg.host.lines ? LINES : "";
-    const profile = cfg.online && cfg.sessionProfile ? await profileFor(cfg, HOOK_CHARS - lines.length - 1) : "";
+    const profile = cfg.online && cfg.sessionProfile ? await profileFor(cfg, HOOK_CHARS - lines.length - 2) : "";
     return [[lines, profile].filter(Boolean).join("\n\n"), ""];
   }
   const opened = autoSignIn(cfg, hook);
