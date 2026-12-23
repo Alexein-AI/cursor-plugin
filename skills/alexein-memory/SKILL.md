@@ -51,7 +51,7 @@ the procedures they said yes to, nearest first, each with its `steps` or a `ref`
 | `memory_procedures` | The steps they want for a kind of job, by its name, before you start one. |
 | `memory_suggest_procedure` | Suggest how they want a kind of job done, for their yes: see below. |
 | `memory_summary` | What memory holds overall, and from which apps. |
-| `memory_how_they_work` | How they work and write: before you draft something in their voice or act for them. |
+| `memory_writing_style` | How they write in each place: before you draft something in their voice. |
 
 ## Save as you go
 
