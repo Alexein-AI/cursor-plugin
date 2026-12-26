@@ -1109,14 +1109,14 @@ async function recall(cfg, query) {
   return answer ? formatMemories(answer.memories || []) : "";
 }
 
-/** One quick search (`fast`: no model reads the question, so `answerable` comes back null), inside
+/** One quick search (unchecked: no model reads the question, so `answerable` comes back null), inside
  *  RECALL_BUDGET all told; null when it fails or is late, which is logged as `label` and never
  *  shown. The agent is never held past the budget. */
 async function lookup(cfg, query, label = "recall") {
   let status;
   let answer;
   try {
-    const body = { query: stripSecrets(query).slice(0, QUERY_CHARS), fast: true };
+    const body = { query: stripSecrets(query).slice(0, QUERY_CHARS) }; // unchecked: the default, free
     [status, answer] = await request(cfg, "/v2/memory/search", body, RECALL_BUDGET);
   } catch (failed) {
     const late = failed?.name === "TimeoutError" || failed?.name === "AbortError";
