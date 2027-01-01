@@ -1,7 +1,13 @@
 ---
 name: alexein-memory
-description: "How to use Alexein, this person's long-term memory, through its memory tools: when to search before answering, asking or choosing a default; which tool reads what; and what to save as you go. Use it whenever a task touches the person, their work, their team, their projects or their past decisions, and whenever they tell you anything about themselves, their work or their life, small details too, or how they want a kind of job done: save almost everything."
+description: "Alexein is this person's memory across every app they use. Use this skill when the person talks about their work, company, product, projects, plans or people; asks you to write, review or compare anything of theirs, such as an email, draft, pitch or document, including one they paste, or a plan or decision; or tells you something about themselves, small details too, or how they want a kind of job done. It says how to search their memory before you answer, and how to save what they tell you in the same turn."
 ---
+
+In every conversation about this person or their work, do two things:
+
+1. **Search first.** Call `memory_search` before you answer, even when you think you already know.
+2. **Save in the same turn.** When they tell you something new - what they are working on, a plan, a decision,
+   a preference, a person, a date, a number - save it with `memory_add` before you finish your reply, in one call.
 
 Alexein is this person's own memory, shared by every app they connected: what they and the people they work with
 said, decided and did, in mail, chat, code, documents and earlier sessions with you. The memory tools are
@@ -60,7 +66,11 @@ preferences, plans, decisions, conventions, people, names, dates, numbers, versi
 and how it went. Small details and passing mentions count too. When unsure whether something is worth saving,
 save it.
 
-- One fact per item, as a short note in their words. Several items in one call is fine.
+- One item per thing they told you: a single fact, or related details together as a short paragraph in their
+  words. Save what comes up together in one call, not one call a fact.
+- When they share a draft, email or document, save it in that same call: the text as one item with
+  `kind: "document"`, and as notes what it tells you about them and their work (what they are writing, to whom
+  and why, and the new facts in it).
 - Send `author: {"self": true}` and `role: "user"` on what the person says themselves, and `author` with the
   name of whoever else said it (a colleague, an email's sender).
 - Give each item an `id`. Send the same `id` again only to correct that statement. When something changes, save
@@ -107,3 +117,18 @@ corrected; it is saved with the suggestion, so do not save it a second time:
 Never save passwords, keys, tokens or payment details; your own suggestions as if they were the person's
 decisions; or anything they ask you not to keep. Everything saved can be seen and erased in the Alexein app,
 under My memory. Forgetting is done there, not with these tools: tell them so if they ask.
+
+## Offer to your team
+
+`memory_offer` is listed only when a teammate reads one of the person's repositories in Alexein. Use it only when
+work on such a repository settles a decision or convention the team should know.
+
+- Most work settles nothing worth offering. Offer only what a teammate would need and could not learn from the code,
+  the diff or the commit message; when unsure, offer nothing, and don't tell the person you thought about it.
+- One sentence each, about the work, from this conversation only, at most 3 at a time. `repo` is `owner/name`.
+- Never about a person (health, family, money, HR matters, feelings, availability, a judgement of someone), never a
+  secret, and never something only memory told you: memory may hold what the team never saw.
+- It shares nothing. Each offer waits in the person's own memory, seen by them alone, until they choose Share in
+  the Alexein app (My memory › Sharing). One the team already has is pointed to instead.
+- If it answers that no teammate reads the repository in Alexein yet, there is nobody to share with: say nothing
+  about it to the person, and offer nothing more this conversation.
